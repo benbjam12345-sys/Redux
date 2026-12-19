@@ -50,7 +50,7 @@ public class MainActivity extends Activity {
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private TextView rootValue, osValue, networkValue, gameValue, logView;
-    private Button scanButton;
+    private Button checkRootButton, runCompatButton;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -94,11 +94,19 @@ public class MainActivity extends Activity {
         networkValue = addStatusCard(page, "NETWORK", "Checking connection…");
         gameValue = addStatusCard(page, "GORILLA TAG INSTALL", "Not checked yet");
 
-        scanButton = button("CHECK ROOT + ROUTE", true);
-        LinearLayout.LayoutParams scanLp = params(-1, 54);
-        scanLp.topMargin = dp(17);
-        page.addView(scanButton, scanLp);
-        scanButton.setOnClickListener(v -> runFullScan());
+        checkRootButton = button("CHECK ROOT", true);
+        LinearLayout.LayoutParams rootLp = params(-1, 54);
+        rootLp.topMargin = dp(17);
+        page.addView(checkRootButton, rootLp);
+        checkRootButton.setOnClickListener(v -> runRootCheck());
+
+        runCompatButton = button("CHECK ROOT FIRST", false);
+        runCompatButton.setEnabled(false);
+        runCompatButton.setAlpha(0.55f);
+        LinearLayout.LayoutParams compatLp = params(-1, 54);
+        compatLp.topMargin = dp(9);
+        page.addView(runCompatButton, compatLp);
+        runCompatButton.setOnClickListener(v -> runCompatibilityCheck());
 
         Button logsButton = button("SCAN GAME ERROR LOGS", false);
         LinearLayout.LayoutParams logsLp = params(-1, 48);
@@ -159,19 +167,54 @@ public class MainActivity extends Activity {
         return result;
     }
 
-    private void runFullScan() {
-        scanButton.setEnabled(false);
-        scanButton.setText("CHECKING…");
+    private void runRootCheck() {
+        checkRootButton.setEnabled(false);
+        checkRootButton.setText("CHECKING ROOT…");
+        log("Requesting root access to verify the current root manager grant…");
+        worker.execute(() -> {
+            String root = checkRoot();
+            boolean ok = root.startsWith("ROOT AVAILABLE");
+            runOnUiThread(() -> {
+                rootValue.setText(root);
+                rootValue.setTextColor(ok ? GREEN : RED);
+                if (ok) {
+                    runCompatButton.setEnabled(true);
+                    runCompatButton.setAlpha(1.0f);
+                    runCompatButton.setText("RUN COMPATIBILITY CHECK");
+                    log("Root access confirmed. The next step checks game/network diagnostics; it does not bypass game security.");
+                } else {
+                    runCompatButton.setEnabled(false);
+                    runCompatButton.setAlpha(0.55f);
+                    runCompatButton.setText("CHECK ROOT FIRST");
+                    log("Root was not confirmed. Approve the su request in your root manager, then press CHECK ROOT again.");
+                }
+                checkRootButton.setEnabled(true);
+                checkRootButton.setText("CHECK ROOT");
+            });
+        });
+    }
+
+    private void runCompatibilityCheck() {
+        if (!rootValue.getText().toString().startsWith("ROOT AVAILABLE")) {
+            log("Run CHECK ROOT and approve its root-manager prompt first.");
+            runCompatButton.setEnabled(false);
+            runCompatButton.setAlpha(0.55f);
+            runCompatButton.setText("CHECK ROOT FIRST");
+            return;
+        }
+        runCompatButton.setEnabled(false);
+        runCompatButton.setText("CHECKING…");
         renderOs();
         renderNetwork();
-        log("Checking root permission and installed game package…");
+        log("Running compatibility diagnostics. No game files or authorization state will be modified.");
         worker.execute(() -> {
             String root = checkRoot();
             String game = getGameStatus();
             String errors = getMatchingLogs();
+            boolean ok = root.startsWith("ROOT AVAILABLE");
             runOnUiThread(() -> {
                 rootValue.setText(root);
-                rootValue.setTextColor(root.startsWith("ROOT AVAILABLE") ? GREEN : RED);
+                rootValue.setTextColor(ok ? GREEN : RED);
                 gameValue.setText(game);
                 gameValue.setTextColor(game.startsWith("Installed") ? GREEN : RED);
                 log("Root: " + root.replace('\n', ' '));
@@ -184,9 +227,20 @@ public class MainActivity extends Activity {
                         errors.toLowerCase(Locale.ROOT).contains("attest")) {
                         log("Interpretation: logs mention attestation. Root access alone does not make the game/device pass attestation.");
                     }
+                    if (errors.toLowerCase(Locale.ROOT).contains("authoriz") ||
+                        errors.toLowerCase(Locale.ROOT).contains("entitlement")) {
+                        log("Interpretation: logs mention authorization/entitlement; use the game's supported installation/account path to resolve it.");
+                    }
                 }
-                scanButton.setEnabled(true);
-                scanButton.setText("CHECK ROOT + ROUTE");
+                if (ok) {
+                    runCompatButton.setEnabled(true);
+                    runCompatButton.setAlpha(1.0f);
+                    runCompatButton.setText("RUN COMPATIBILITY CHECK");
+                } else {
+                    runCompatButton.setEnabled(false);
+                    runCompatButton.setAlpha(0.55f);
+                    runCompatButton.setText("CHECK ROOT FIRST");
+                }
             });
         });
     }
