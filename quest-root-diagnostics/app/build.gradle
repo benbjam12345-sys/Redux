@@ -1,0 +1,16 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.ben.questrootdiagnostics'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.ben.questrootdiagnostics'
+        minSdk 29
+        targetSdk 32
+        versionCode 2
+        versionName '1.1'
+    }
+}
