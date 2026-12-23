@@ -50,9 +50,9 @@ jobs:
           build = gradle.read_text()
           # Build a side-by-side app so this debug-signed APK does not conflict
           # with the earlier install signed by a different key.
-          build = build.replace("applicationId 'com.kernel.launcher'", "applicationId 'com.kernel.launcher.community.profile'")
-          build = build.replace("versionCode 5", "versionCode 7")
-          build = build.replace("versionName '0.3.0'", "versionName '0.4.2-community-profile'")
+          build = build.replace("applicationId 'com.kernel.launcher'", "applicationId 'com.kernel.launcher.community.publishfix'")
+          build = build.replace("versionCode 5", "versionCode 8")
+          build = build.replace("versionName '0.3.0'", "versionName '0.4.4-community-publishfix'")
           gradle.write_text(build)
           PY
 
