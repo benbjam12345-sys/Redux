@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: kernel-launcher-catalog-benbjam12345
+    runtime: docker
+    dockerfilePath: ./catalog-server/Dockerfile
+    dockerContext: ./catalog-server
+    healthCheckPath: /api/health
+    plan: starter
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: IP_HASH_SECRET
+        generateValue: true
+      - key: MODERATION_REQUIRED
+        value: "false"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: MAX_UPLOAD_BYTES
+        value: "2147483648"
+      - key: MAX_EXPANDED_BYTES
+        value: "4294967296"
+      - key: RATE_LIMIT_HOURLY
+        value: "3"
+      - key: RATE_LIMIT_DAILY
+        value: "8"
+    disk:
+      name: kernel-launcher-mods-data
+      mountPath: /data
+      sizeGB: 10
