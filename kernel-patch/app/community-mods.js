@@ -33,6 +33,9 @@
     .kl-community-state.bad{color:var(--red)}.kl-community-state.ok{color:var(--ok)}
     .kl-community-command{display:block;white-space:pre-wrap;overflow-wrap:anywhere;background:#050505;border-radius:12px;padding:12px;color:var(--ok);font:12px/1.6 var(--mono);margin-top:12px}
     .kl-community-item{padding:13px 0;border-top:1px solid var(--div)}
+    .kl-community-profile-preview{display:flex;align-items:center;gap:10px;margin-top:9px;color:var(--sec);font-size:12px}
+    .kl-community-profile-preview[hidden]{display:none}
+    .kl-community-profile-preview img{width:48px;height:48px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px var(--div)}
     .kl-community-title{font-weight:700;color:var(--c)}.kl-community-meta{color:var(--sec);font-size:11px;margin-top:4px}
     @media(max-width:900px){.kl-community-grid{grid-template-columns:1fr}}
     @media(max-width:600px){.kl-community-form{grid-template-columns:1fr}.kl-community-field.full{grid-column:auto}.kl-community-box{padding:16px}}
@@ -86,28 +89,30 @@
     page.innerHTML = `
       <div class="kl-community-wrap">
         <h1>Add Your Own Mod</h1>
-        <div class="kl-community-lead">Upload the actual mod ZIP, choose the game it belongs to, and submit it to the community review queue. The launcher derives the launch command from the ZIP's validated <code>run.sh</code>; there is no command-text field and no direct-link option.</div>
+        <div class="kl-community-lead">Upload a real mod ZIP. A profile image is optional, like a creator or channel avatar. The launcher derives the launch command from the ZIP containing a validated <code>run.sh</code>; there is no game selection, command-text field, or direct URL.</div>
         <div class="kl-community-grid">
           <section class="kl-community-box">
             <h2>Publish a mod</h2>
-            <p>Use a ZIP that contains a valid <code>run.sh</code> launcher and the files it needs.</p>
+            <p>Use a ZIP that contains a real <code>run.sh</code> launcher and the files it needs.</p>
             <form id="kl-publish-form" class="kl-community-form" autocomplete="off">
-              <div class="kl-community-field">
+              <div class="kl-community-field full">
                 <label for="kl-mod-title">MOD TITLE</label>
                 <input id="kl-mod-title" maxlength="64" minlength="3" pattern="[A-Za-z0-9][A-Za-z0-9 ._()+-]{1,62}[A-Za-z0-9)]" placeholder="My Mod" required>
-              </div>
-              <div class="kl-community-field">
-                <label for="kl-mod-game">GAME / PROFILE</label>
-                <select id="kl-mod-game" required><option value="">Loading game catalog…</option></select>
               </div>
               <div class="kl-community-field full">
                 <label for="kl-mod-zip">MOD ZIP FILE</label>
                 <input id="kl-mod-zip" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" required>
-                <div class="kl-community-help" id="kl-zip-info">Choose a real ZIP from the Quest file picker. No direct URL or pasted command is accepted.</div>
+                <div class="kl-community-help" id="kl-zip-info">Choose the actual ZIP file from your headset. No direct URL or pasted command is accepted.</div>
               </div>
               <div class="kl-community-field full">
-                <label>GENERATED COMMAND</label>
-                <output class="kl-community-command" id="kl-generated-command">Waiting for the server to inspect an uploaded ZIP.</output>
+                <label for="kl-profile-image">PROFILE IMAGE (OPTIONAL)</label>
+                <input id="kl-profile-image" type="file" accept="image/png,image/jpeg,image/webp">
+                <div class="kl-community-help">Add a creator/channel avatar that appears with the mod listing. PNG, JPG, or WebP; up to 5 MiB. Leave empty to use a default avatar.</div>
+                <div class="kl-community-profile-preview" id="kl-profile-preview" hidden><img id="kl-profile-preview-img" alt="Profile image preview"><span id="kl-profile-preview-label">Profile image selected</span></div>
+              </div>
+              <div class="kl-community-field full">
+                <label>GENERATED COMMAND PREVIEW</label>
+                <output class="kl-community-command" id="kl-generated-command">The command is generated after the server validates your ZIP.</output>
               </div>
               <div class="kl-community-field full">
                 <div class="kl-community-actions">
@@ -116,6 +121,16 @@
                 </div>
               </div>
             </form>
+            <div id="kl-pub-state" class="kl-community-state"></div>
+            <div class="kl-community-notice"><b>Upload checks</b><br>Duplicate detection, rate limits, ZIP path validation, shell syntax checks, and review before public listing. Uploaded scripts are inspected but never executed on the catalog server.</div>
+          </section>
+          <section class="kl-community-box">
+            <h2>Community mods</h2>
+            <p>Approved uploads and their optional creator profiles appear here once the shared HTTPS catalog is online.</p>
+            <div id="kl-community-list"><div class="kl-community-item">Loading public catalog…</div></div>
+            <div class="kl-community-help" id="kl-catalog-state"></div>
+          </section>
+        </div>
             <div id="kl-pub-state" class="kl-community-state"></div>
             <div class="kl-community-notice"><b>Upload checks</b><br>Duplicate detection, upload rate limits, ZIP path validation, shell syntax checks, and review before public listing. Uploaded scripts are inspected but never executed on the catalog server.</div>
           </section>
@@ -128,29 +143,36 @@
         </div>
       </div>`;
 
-    const select = document.getElementById("kl-mod-game");
-    if (games.length) {
-      select.innerHTML = '<option value="">Choose a game…</option>' + games.map(g => '<option value="' + esc(g.id) + '">' + esc(g.name) + '</option>').join("");
-    } else {
-      select.innerHTML = '<option value="">Game catalog unavailable</option>';
-    }
-
     const file = document.getElementById("kl-mod-zip");
     file.addEventListener("change", async () => {
       const f = file.files && file.files[0];
       const inf = document.getElementById("kl-zip-info");
       const out = document.getElementById("kl-generated-command");
-      if (!f) { inf.textContent = "Choose a real ZIP from the Quest file picker."; return; }
+      if (!f) { inf.textContent = "Choose the actual ZIP file from your headset."; return; }
       inf.textContent = f.name + " · " + (f.size / 1048576).toFixed(2) + " MiB";
-      out.textContent = "The server generates the command after validating the ZIP.";
+      out.textContent = "The command is generated after server validation.";
       if (!/\.zip$/i.test(f.name) || f.size < 22) { status("Choose a complete .zip file.", "bad"); return; }
       try {
         const sig = new Uint8Array(await f.slice(0,4).arrayBuffer());
         if (sig[0] !== 0x50 || sig[1] !== 0x4b) status("This file does not have a ZIP signature.", "bad");
         else status("ZIP selected. Ready to submit.", "ok");
-      } catch (_) { status("ZIP selected; full validation will happen on the server.", "ok"); }
+      } catch (_) { status("ZIP selected; full validation happens on the server.", "ok"); }
     });
 
+    const profileInput = document.getElementById("kl-profile-image");
+    profileInput.addEventListener("change", () => {
+      const f = profileInput.files && profileInput.files[0];
+      const wrap = document.getElementById("kl-profile-preview");
+      const img = document.getElementById("kl-profile-preview-img");
+      const label = document.getElementById("kl-profile-preview-label");
+      if (!f) { wrap.hidden = true; img.removeAttribute("src"); return; }
+      if (!["image/png", "image/jpeg", "image/webp"].includes(f.type) || f.size > 5 * 1024 * 1024) {
+        profileInput.value = ""; wrap.hidden = true; img.removeAttribute("src");
+        status("Profile image must be PNG, JPG, or WebP and no larger than 5 MiB.", "bad"); return;
+      }
+      img.src = URL.createObjectURL(f); label.textContent = f.name; wrap.hidden = false;
+      status("Optional profile image selected.", "ok");
+    });
     document.getElementById("kl-publish-form").addEventListener("submit", async e => {
       e.preventDefault();
       await publish();
@@ -165,18 +187,18 @@
 
   async function publish() {
     const title = (document.getElementById("kl-mod-title").value || "").trim();
-    const gameId = document.getElementById("kl-mod-game").value;
-    const g = games.find(x => x.id === gameId);
     const file = document.getElementById("kl-mod-zip").files?.[0];
+    const profile = document.getElementById("kl-profile-image").files?.[0] || null;
     if (!/^[A-Za-z0-9][A-Za-z0-9 ._()+-]{1,62}[A-Za-z0-9)]$/.test(title) || title.length < 3 || title.length > 64) {
-      status("Use a 3–64 character title. Command text is not accepted.", "bad"); return;
+      status("Use a clear 3–64 character mod title. Arbitrary command text is not accepted.", "bad"); return;
     }
-    if (!g) { status("Choose a game from the launcher catalog.", "bad"); return; }
     if (!file || !/\.zip$/i.test(file.name) || file.size < 22) { status("Select the actual ZIP file first.", "bad"); return; }
+    if (profile && (!["image/png", "image/jpeg", "image/webp"].includes(profile.type) || profile.size > 5 * 1024 * 1024)) {
+      status("Profile image must be PNG, JPG, or WebP and no larger than 5 MiB.", "bad"); return;
+    }
     const endpoint = api();
     if (!endpoint) {
-      status("The native file picker is available, but public uploads are disabled in this build because the shared catalog server has not been deployed and configured.", "bad");
-      return;
+      status("The picker and optional profile are ready, but public uploads require the shared catalog server to be deployed and configured.", "bad"); return;
     }
     const last = Number(localStorage.getItem("kl-last-publish") || "0");
     if (Date.now() - last < 30000) { status("Please wait 30 seconds between submission attempts.", "bad"); return; }
@@ -186,24 +208,24 @@
     try {
       const form = new FormData();
       form.append("title", title);
-      form.append("game_id", g.id);
-      form.append("game_name", g.name);
+      // Hidden generic catalog identity: users do not have to select a game.
+      form.append("game_id", "community");
+      form.append("game_name", "Community Mods");
       form.append("zip", file, file.name);
+      if (profile) form.append("profile", profile, profile.name);
       const r = await fetch(endpoint + "/api/mods", {method:"POST", body:form});
       const data = await r.json().catch(() => ({}));
       if (!r.ok && r.status !== 202) throw new Error(data.detail || ("Upload failed (HTTP " + r.status + ")"));
-      document.getElementById("kl-generated-command").textContent = data.generated_command || "Command generation unavailable.";
+      document.getElementById("kl-generated-command").textContent = data.generated_command || "Command generated; review the submission before installing.";
       status(data.message || "ZIP uploaded and queued for review.", "ok");
       document.getElementById("kl-publish-form").reset();
-      document.getElementById("kl-zip-info").textContent = "Choose a real ZIP from the Quest file picker.";
+      document.getElementById("kl-zip-info").textContent = "Choose the actual ZIP file from your headset.";
+      document.getElementById("kl-profile-preview").hidden = true;
+      document.getElementById("kl-profile-preview-img").removeAttribute("src");
       await loadPublicMods();
-    } catch (err) {
-      status(String(err.message || err), "bad");
-    } finally {
-      btn.disabled = false; btn.textContent = "Upload & submit for review";
-    }
+    } catch (err) { status(String(err.message || err), "bad"); }
+    finally { btn.disabled = false; btn.textContent = "Upload & submit for review"; }
   }
-
   async function loadPublicMods() {
     const list = document.getElementById("kl-community-list");
     const state = document.getElementById("kl-catalog-state");
@@ -211,7 +233,7 @@
     const endpoint = api();
     if (!endpoint) {
       list.innerHTML = '<div class="kl-community-item">No live catalog configured.</div>';
-      state.textContent = "A shared HTTPS server is required before uploads can be public for every user.";
+      state.textContent = "A shared HTTPS server is required before users can share uploads publicly.";
       return;
     }
     try {
@@ -219,7 +241,12 @@
       if (!r.ok) throw new Error("HTTP " + r.status);
       const body = await r.json();
       const mods = Array.isArray(body.mods) ? body.mods : [];
-      list.innerHTML = mods.length ? mods.map(m => '<article class="kl-community-item"><div class="kl-community-title">' + esc(m.title) + '</div><div class="kl-community-meta">' + esc(m.game_name || m.game_id) + ' · ' + esc(m.zip_name || "mod.zip") + ' · ' + (Number(m.zip_size || 0) / 1048576).toFixed(2) + ' MiB</div><div class="kl-community-actions"><button class="b" data-kl-download="' + esc(m.id) + '">Download ZIP</button></div></article>').join("") : '<div class="kl-community-item">No approved mods yet.</div>';
+      list.innerHTML = mods.length ? mods.map(m => {
+        const avatarUrl = typeof m.profile_image_url === "string" && /^https:\/\//i.test(m.profile_image_url) ? m.profile_image_url : "";
+        const avatar = avatarUrl ? '<img src="' + esc(avatarUrl) + '" alt="" style="width:34px;height:34px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-right:9px">'
+          : '<span style="display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--brand-hl);color:var(--brand);font-weight:800;vertical-align:middle;margin-right:9px">' + esc((m.title || "M").slice(0,1).toUpperCase()) + '</span>';
+        return '<article class="kl-community-item"><div class="kl-community-title">' + avatar + esc(m.title) + '</div><div class="kl-community-meta">' + esc(m.profile_name || "Community creator") + ' · ' + esc(m.zip_name || "mod.zip") + ' · ' + (Number(m.zip_size || 0) / 1048576).toFixed(2) + ' MiB</div><div class="kl-community-actions"><button class="b" data-kl-download="' + esc(m.id) + '">Download ZIP</button></div></article>';
+      }).join("") : '<div class="kl-community-item">No approved mods yet.</div>';
       list.querySelectorAll("[data-kl-download]").forEach(b => b.addEventListener("click", () => {
         const a = document.createElement("a");
         a.href = endpoint + "/api/mods/" + encodeURIComponent(b.dataset.klDownload) + "/download";
@@ -228,7 +255,6 @@
       state.textContent = "Public catalog connected.";
     } catch (e) { list.innerHTML = '<div class="kl-community-item">Catalog unavailable.</div>'; state.textContent = String(e.message || e); }
   }
-
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-kl-community-nav]");
     if (b) {
