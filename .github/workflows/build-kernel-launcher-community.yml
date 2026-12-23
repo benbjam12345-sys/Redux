@@ -56,6 +56,11 @@ jobs:
           gradle.write_text(build)
           PY
 
+      - name: Validate launcher UI and catalog server syntax
+        run: |
+          node --check kernel-patch/app/community-mods.js
+          python3 -m py_compile catalog-server/main.py
+
       - name: Build APK
         working-directory: kernel-source/android
         run: |
