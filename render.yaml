@@ -18,7 +18,7 @@ services:
       - key: TRUST_PROXY
         value: "true"
       - key: MAX_UPLOAD_BYTES
-        value: "2147483648"
+        value: "0"
       - key: MAX_EXPANDED_BYTES
         value: "4294967296"
       - key: RATE_LIMIT_HOURLY
