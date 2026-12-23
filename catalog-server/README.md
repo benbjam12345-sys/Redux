@@ -25,4 +25,4 @@ The APK is already configured to use the service's expected URL. If Render says 
 - Clean validated submissions are published to the shared catalog immediately. Simple high-risk patterns are placed in the review queue.
 - The service inspects scripts but never executes them.
 - Users must explicitly choose to download/install a mod. A downloaded root script can modify a headset, so only install ZIPs from creators you trust.
-- Upload size defaults to 2 GiB; expanded archive size defaults to 4 GiB. Hosting proxy/storage limits still apply; there is no truly unlimited size.
+- There is no application-level compressed ZIP size cap (`MAX_UPLOAD_BYTES=0`). Hosting request-body limits, available storage, and the 4 GiB expanded-archive guard still apply; there is no physically unlimited upload size.
