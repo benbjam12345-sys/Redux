@@ -1,0 +1,80 @@
+name: Build Kernel Launcher Community Mods APK
+
+on:
+  push:
+    branches:
+      - kernel-launcher-community-mods
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build patches
+        uses: actions/checkout@v4
+
+      - name: Checkout Kernel Launcher source
+        uses: actions/checkout@v4
+        with:
+          repository: stripesvr/kernel-launcher
+          ref: main
+          path: kernel-source
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Apply native picker and community UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp kernel-patch/MainActivity.java kernel-source/android/app/src/main/java/com/kernel/launcher/MainActivity.java
+          cp kernel-patch/app/config.js kernel-source/app/config.js
+          cp kernel-patch/app/community-mods.js kernel-source/app/community-mods.js
+          python3 - <<'PY'
+          from pathlib import Path
+          html = Path("kernel-source/app/index.html")
+          text = html.read_text()
+          tag = '<script src="community-mods.js"></script>'
+          if tag not in text:
+              if "</body>" not in text:
+                  raise SystemExit("Could not find </body> in app/index.html")
+              text = text.replace("</body>", tag + "\n</body>", 1)
+              html.write_text(text)
+          gradle = Path("kernel-source/android/app/build.gradle")
+          build = gradle.read_text()
+          # Build a side-by-side app so this debug-signed APK does not conflict
+          # with the earlier install signed by a different key.
+          build = build.replace("applicationId 'com.kernel.launcher'", "applicationId 'com.kernel.launcher.community'")
+          build = build.replace("versionCode 5", "versionCode 6")
+          build = build.replace("versionName '0.3.0'", "versionName '0.4.1-community'")
+          gradle.write_text(build)
+          PY
+
+      - name: Build APK
+        working-directory: kernel-source/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Name and validate APK
+        run: |
+          set -euo pipefail
+          cp kernel-source/android/app/build/outputs/apk/debug/app-debug.apk Kernel-Launcher-Community-Mods.apk
+          test -s Kernel-Launcher-Community-Mods.apk
+          file Kernel-Launcher-Community-Mods.apk
+          unzip -t Kernel-Launcher-Community-Mods.apk >/dev/null
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose Kernel-Launcher-Community-Mods.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kernel-Launcher-Community-Mods-APK
+          path: Kernel-Launcher-Community-Mods.apk
+          if-no-files-found: error
+          retention-days: 30
