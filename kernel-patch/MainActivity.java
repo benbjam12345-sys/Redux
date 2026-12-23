@@ -48,12 +48,19 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (pendingFileCallback != null) pendingFileCallback.onReceiveValue(null);
                 pendingFileCallback = callback;
+                // Respect the HTML input's accept types so ZIP fields show ZIP files
+                // and optional profile fields show image files.
                 Intent intent = params.createIntent();
-                intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
-                        "application/zip", "application/x-zip-compressed", "application/octet-stream"
-                });
-                intent.putExtra(Intent.EXTRA_TITLE, "Choose mod ZIP");
+                boolean imagePicker = false;
+                if (params.getAcceptTypes() != null) {
+                    for (String accept : params.getAcceptTypes()) {
+                        if (accept != null && accept.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) {
+                            imagePicker = true;
+                            break;
+                        }
+                    }
+                }
+                intent.putExtra(Intent.EXTRA_TITLE, imagePicker ? "Choose profile image" : "Choose mod ZIP");
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 try {
                     startActivityForResult(intent, PICK_MOD_ZIP);
