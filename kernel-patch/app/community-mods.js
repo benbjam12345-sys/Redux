@@ -9,11 +9,14 @@
     "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
   }[c]));
   const api = () => String(C.publisherApi || "").replace(/\/+$/, "");
-  let open = false, navButton = null, games = [], selectedGame = "";
+  let open = false, navButton = null, topButton = null;
 
   const css = document.createElement("style");
   css.textContent = `
-    .kl-community-wrap{max-width:1080px;margin:0 auto 36px}
+    .kl-community-top-button{display:flex;align-items:center;justify-content:center;gap:8px;height:34px;padding:0 13px;margin-left:4px;border-radius:11px;background:var(--brand-hl);color:var(--brand);box-shadow:inset 0 0 0 1px rgba(245,165,36,.3);font-size:12px;font-weight:800;white-space:nowrap;flex:none;position:relative;z-index:5}
+    .kl-community-top-button:hover{background:rgba(245,165,36,.22);color:var(--c)}
+    .kl-community-top-button.on{background:var(--brand);color:#16110a}
+        .kl-community-wrap{max-width:1080px;margin:0 auto 36px}
     .kl-community-lead{color:var(--sec);line-height:1.65;max-width:800px;margin:8px 0 22px}
     .kl-community-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:18px;align-items:start}
     .kl-community-box{padding:22px;border-radius:22px;background:var(--glass);box-shadow:var(--edge);min-width:0}
@@ -44,25 +47,46 @@
 
   function ensureNav() {
     const rail = document.getElementById("rail");
-    if (!rail) return;
-    const old = rail.querySelector("[data-kl-community-nav]");
-    if (old) { navButton = old; return; }
-    const b = document.createElement("button");
-    b.className = "rb";
-    b.type = "button";
-    b.setAttribute("data-kl-community-nav", "1");
-    b.title = "Add Your Own Mod";
-    b.setAttribute("aria-label", "Add Your Own Mod");
-    b.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><rect x="4" y="4" width="16" height="16" rx="3"/></svg>';
-    const logo = rail.querySelector(".rlogo");
-    if (logo && logo.nextSibling) rail.insertBefore(b, logo.nextSibling);
-    else rail.appendChild(b);
-    navButton = b;
+    if (rail) {
+      navButton = rail.querySelector("[data-kl-community-nav]");
+      if (!navButton) {
+        navButton = document.createElement("button");
+        navButton.className = "rb";
+        navButton.type = "button";
+        navButton.setAttribute("data-kl-community-nav", "1");
+        navButton.title = "Publish Mods";
+        navButton.setAttribute("aria-label", "Publish Mods");
+        navButton.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><rect x="4" y="4" width="16" height="16" rx="3"/></svg>';
+        const logo = rail.querySelector(".rlogo");
+        if (logo && logo.nextSibling) rail.insertBefore(navButton, logo.nextSibling);
+        else rail.appendChild(navButton);
+      }
+    }
+
+    const bar = document.querySelector(".bar");
+    if (bar) {
+      topButton = bar.querySelector("[data-kl-community-nav].kl-community-top-button");
+      if (!topButton) {
+        topButton = document.createElement("button");
+        topButton.className = "kl-community-top-button";
+        topButton.type = "button";
+        topButton.setAttribute("data-kl-community-nav", "1");
+        topButton.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg><span>Publish Mods</span>';
+        const bsp = bar.querySelector(".bsp");
+        if (bsp) bar.insertBefore(topButton, bsp);
+        else bar.appendChild(topButton);
+      }
+    }
   }
 
   function setNavActive(active) {
     ensureNav();
     if (navButton) navButton.classList.toggle("on", !!active);
+    if (topButton) {
+      topButton.classList.toggle("on", !!active);
+      const label = topButton.querySelector("span");
+      if (label) label.textContent = active ? "Community Mods" : "Publish Mods";
+    }
   }
 
   function status(text, kind) {
@@ -116,7 +140,7 @@
               </div>
               <div class="kl-community-field full">
                 <div class="kl-community-actions">
-                  <button class="b brand lg" id="kl-publish" type="submit">Upload &amp; submit for review</button>
+                  <button class="b brand lg" id="kl-publish" type="submit">Publish Mod</button>
                   <button class="b" id="kl-clear" type="reset">Clear</button>
                 </div>
               </div>
@@ -198,7 +222,7 @@
     }
     const endpoint = api();
     if (!endpoint) {
-      status("The picker and optional profile are ready, but public uploads require the shared catalog server to be deployed and configured.", "bad"); return;
+      status("The public catalog server is not reachable yet. Try again after the shared catalog is deployed.", "bad"); return;
     }
     const last = Number(localStorage.getItem("kl-last-publish") || "0");
     if (Date.now() - last < 30000) { status("Please wait 30 seconds between submission attempts.", "bad"); return; }
@@ -224,7 +248,7 @@
       document.getElementById("kl-profile-preview-img").removeAttribute("src");
       await loadPublicMods();
     } catch (err) { status(String(err.message || err), "bad"); }
-    finally { btn.disabled = false; btn.textContent = "Upload & submit for review"; }
+    finally { btn.disabled = false; btn.textContent = "Publish Mod"; }
   }
   async function loadPublicMods() {
     const list = document.getElementById("kl-community-list");
