@@ -266,7 +266,8 @@
       const body = await r.json();
       const mods = Array.isArray(body.mods) ? body.mods : [];
       list.innerHTML = mods.length ? mods.map(m => {
-        const rawAvatar = typeof m.profile_image_url === "string" ? m.profile_image_url : "";\n        const avatarUrl = rawAvatar.startsWith("/") ? endpoint + rawAvatar : (/^https:\/\//i.test(rawAvatar) ? rawAvatar : "");
+        const rawAvatar = typeof m.profile_image_url === "string" ? m.profile_image_url : "";
+        const avatarUrl = rawAvatar.startsWith("/") ? endpoint + rawAvatar : (/^https:\/\//i.test(rawAvatar) ? rawAvatar : "");
         const avatar = avatarUrl ? '<img src="' + esc(avatarUrl) + '" alt="" style="width:34px;height:34px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-right:9px">'
           : '<span style="display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--brand-hl);color:var(--brand);font-weight:800;vertical-align:middle;margin-right:9px">' + esc((m.title || "M").slice(0,1).toUpperCase()) + '</span>';
         return '<article class="kl-community-item"><div class="kl-community-title">' + avatar + esc(m.title) + '</div><div class="kl-community-meta">' + esc(m.profile_name || "Community creator") + ' · ' + esc(m.zip_name || "mod.zip") + ' · ' + (Number(m.zip_size || 0) / 1048576).toFixed(2) + ' MiB</div><div class="kl-community-actions"><button class="b" data-kl-download="' + esc(m.id) + '">Download ZIP</button></div></article>';
