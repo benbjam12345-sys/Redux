@@ -25,11 +25,11 @@ def replace_once(rel, old, new, label):
     write(rel, value.replace(old, new, 1))
 
 # Preserve the uploaded Questloader package name and move the version code forward.
-replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader"', "Questloader application ID")
+replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader.fixed"', "Questloader application ID")
 replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 18", "Questloader version code")
-replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8"', "Questloader version name")
+replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.1"', "Questloader version name")
 replace_once("app/build.gradle.kts", 'applicationIdSuffix = ".dev"', 'applicationIdSuffix = ""', "keep Questloader package ID")
-replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader</string>', "Questloader launcher label")
+replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader Fixed</string>', "Questloader launcher label")
 
 # The selected imported libraries are part of the patch context; paths are stored privately per game.
 rel = "core/patch/src/main/kotlin/app/gameport/core/patch/ApkPatch.kt"
