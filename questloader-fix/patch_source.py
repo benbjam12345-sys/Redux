@@ -385,32 +385,9 @@ public final class ModNativeLibraryLoader {
         if (!SCHEDULED.compareAndSet(false, true)) return;
         final Context appContext = context.getApplicationContext() != null
                 ? context.getApplicationContext() : context;
-        final Handler main = new Handler(Looper.getMainLooper());
-
-        if (appContext instanceof Application) {
-            final Application app = (Application) appContext;
-            app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
-                private final AtomicBoolean firstResume = new AtomicBoolean(false);
-
-                @Override public void onActivityResumed(Activity activity) {
-                    if (!firstResume.compareAndSet(false, true)) return;
-                    app.unregisterActivityLifecycleCallbacks(this);
-                    main.postDelayed(new Runnable() {
-                        @Override public void run() { startWorker(appContext); }
-                    }, 2500L);
-                }
-                @Override public void onActivityCreated(Activity a, android.os.Bundle b) { }
-                @Override public void onActivityStarted(Activity a) { }
-                @Override public void onActivityPaused(Activity a) { }
-                @Override public void onActivityStopped(Activity a) { }
-                @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) { }
-                @Override public void onActivityDestroyed(Activity a) { }
-            });
-        } else {
-            main.postDelayed(new Runnable() {
-                @Override public void run() { startWorker(appContext); }
-            }, 3500L);
-        }
+        // Start as soon as Android creates the hook provider, before Unity starts.
+        // The worker waits for libil2cpp.so to appear in this game's process.
+        startWorker(appContext);
     }
 
     private static void startWorker(final Context context) {
