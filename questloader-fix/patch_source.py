@@ -25,11 +25,11 @@ def replace_once(rel, old, new, label):
     write(rel, value.replace(old, new, 1))
 
 # Preserve the uploaded Questloader package name and move the version code forward.
-replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader.fixed"', "Questloader application ID")
-replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 18", "Questloader version code")
-replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.1"', "Questloader version name")
+replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader.fixedmods"', "Questloader application ID")
+replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 19", "Questloader version code")
+replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.2"', "Questloader version name")
 replace_once("app/build.gradle.kts", 'applicationIdSuffix = ".dev"', 'applicationIdSuffix = ""', "keep Questloader package ID")
-replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader Fixed</string>', "Questloader launcher label")
+replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader Mod Loader</string>', "Questloader launcher label")
 
 # The selected imported libraries are part of the patch context; paths are stored privately per game.
 rel = "core/patch/src/main/kotlin/app/gameport/core/patch/ApkPatch.kt"
@@ -259,6 +259,63 @@ public final class ModLibraryStore {
         }
     }
 
+    private static final String[] BUNDLED_MENU_FILENAMES = new String[] {
+            "libiireborn.so", "libmangomodmenu.so", "libsakuraa.so", "libutilla.so",
+            "libVyxClient.so", "libFlowClient.so", "libdumbass.so"
+    };
+
+    /** Select one bundled menu at a time, preventing multiple menu hooks from competing in-game. */
+    public static File importBundledMenu(Context context, int appId, String assetPath, String filename) throws IOException {
+        boolean allowed = false;
+        for (String name : BUNDLED_MENU_FILENAMES) {
+            if (name.equals(filename)) { allowed = true; break; }
+        }
+        if (!allowed) throw new IOException("That bundled library is not in the menu catalog.");
+
+        // Remove the previously selected built-in menu only; unrelated user-imported libraries stay available.
+        for (String name : BUNDLED_MENU_FILENAMES) delete(context, appId, name);
+
+        File folder = directory(context, appId);
+        File temporary = new File(folder, "." + filename + ".partial");
+        File destination = new File(folder, filename);
+        byte[] header = new byte[20];
+        int headerCount = 0;
+        long total = 0L;
+        try (InputStream input = context.getAssets().open(assetPath)) {
+            try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+                byte[] buffer = new byte[BUFFER_BYTES];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    if (total + count > MAX_IMPORT_BYTES) throw new IOException("Bundled .so exceeds the 1 GiB limit.");
+                    if (headerCount < header.length) {
+                        int take = Math.min(count, header.length - headerCount);
+                        System.arraycopy(buffer, 0, header, headerCount, take);
+                        headerCount += take;
+                    }
+                    output.write(buffer, 0, count);
+                    total += count;
+                }
+                output.flush();
+            }
+        } catch (Throwable failure) {
+            temporary.delete();
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Could not copy the bundled menu library.", failure);
+        }
+
+        try {
+            if (total < header.length || !isArm64Elf(header)) {
+                throw new IOException("The bundled file is not a 64-bit ARM Quest library.");
+            }
+            if (destination.exists() && !destination.delete()) throw new IOException("Could not replace the selected menu.");
+            if (!temporary.renameTo(destination)) throw new IOException("Could not finish selecting the bundled menu.");
+            return destination;
+        } finally {
+            if (temporary.exists()) temporary.delete();
+        }
+    }
+
     private static boolean validName(String name) {
         return name != null && name.matches("lib[A-Za-z0-9_.+-]+\\.so");
     }
@@ -391,23 +448,9 @@ public final class ModNativeLibraryLoader {
     }
 
     private static void startWorker(final Context context) {
-        Thread worker = new Thread(new Runnable() {
-            @Override public void run() {
-                final long deadline = android.os.SystemClock.uptimeMillis() + 60000L;
-                while (android.os.SystemClock.uptimeMillis() < deadline) {
-                    if (isUnityMapped()) {
-                        // The loader is present before the game's managed assemblies start.
-                        try { Thread.sleep(150L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); return; }
-                        loadSelected(context);
-                        return;
-                    }
-                    try { Thread.sleep(100L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); return; }
-                }
-                log(context, "FAILED timed out waiting for Unity libil2cpp.so; imported mods were not loaded");
-            }
-        }, "QLNativeModLoader");
-        worker.setDaemon(true);
-        worker.start();
+        // GamePortHookProvider is an Android ContentProvider created before the game's Activity.
+        // Load now: waiting for libil2cpp.so to appear misses the IL2CPP-init hook window.
+        loadSelected(context);
     }
 
     private static boolean isUnityMapped() {
@@ -575,8 +618,20 @@ write("feature/game/src/main/kotlin/app/gameport/feature/game/NativeModManager.k
 rel = "feature/game/src/main/kotlin/app/gameport/feature/game/GameScreen.kt"
 replace_once(
     rel,
+    "package app.gameport.feature.game\n",
+    "package app.gameport.feature.game\n\nimport app.gameport.core.install.ModLibraryStore\nimport kotlinx.coroutines.launch\n",
+    "bundled menu imports",
+)
+replace_once(
+    rel,
+    "import androidx.compose.runtime.remember\n",
+    "import androidx.compose.runtime.remember\nimport androidx.compose.runtime.rememberCoroutineScope\n",
+    "mod menu coroutine scope import",
+)
+replace_once(
+    rel,
     "    var explainingStorage by remember { mutableStateOf(false) }\n",
-    "    var explainingStorage by remember { mutableStateOf(false) }\n    var showingNativeMods by remember { mutableStateOf(false) }\n    var showingModSelection by remember { mutableStateOf(false) }\n    var pendingModInstall by remember { mutableStateOf<Pair<Game, Set<Int>?>?>(null) }\n",
+    "    var explainingStorage by remember { mutableStateOf(false) }\n    var showingNativeMods by remember { mutableStateOf(false) }\n    var showingModSelection by remember { mutableStateOf(false) }\n    var pendingModInstall by remember { mutableStateOf<Pair<Game, Set<Int>?>?>(null) }\n    var modSelectionStatus by remember { mutableStateOf<String?>(null) }\n    var modMenuInstallBusy by remember { mutableStateOf(false) }\n    val modMenuScope = rememberCoroutineScope()\n",
     "native mods dialog state",
 )
 replace_once(
@@ -587,29 +642,78 @@ replace_once(
         NativeModManagerDialog(appId = shownGame.appId, onDismiss = { showingNativeMods = false })
     }
     if (showingModSelection && pendingModInstall != null) {
-        val choices = listOf("II Reborn", "Mango", "Sakuraas", "Utilla")
+        val choices = listOf(
+            Triple("II Reborn", "modmenu/arm64-v8a/libiireborn.so", "libiireborn.so"),
+            Triple("Mango", "modmenu/arm64-v8a/libmangomodmenu.so", "libmangomodmenu.so"),
+            Triple("Sakuraas", "modmenu/arm64-v8a/libsakuraa.so", "libsakuraa.so"),
+            Triple("Utilla", "modmenu/arm64-v8a/libutilla.so", "libutilla.so"),
+            Triple("Vyx Client", "modmenu/custom/arm64-v8a/libVyxClient.so", "libVyxClient.so"),
+            Triple("Flow Client", "modmenu/custom/arm64-v8a/libFlowClient.so", "libFlowClient.so"),
+            Triple("Flow.lol variant", "modmenu/custom/arm64-v8a/libdumbass.so", "libdumbass.so"),
+        )
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showingModSelection = false; pendingModInstall = null },
+            onDismissRequest = {
+                if (!modMenuInstallBusy) {
+                    showingModSelection = false
+                    pendingModInstall = null
+                    modSelectionStatus = null
+                }
+            },
             title = { Text("Select mod menu / mods") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose a menu before installing the game. Imported .so libraries are managed separately.")
-                    choices.forEach { choice ->
-                        TextButton(onClick = {
-                            val request = pendingModInstall
-                            showingModSelection = false
-                            pendingModInstall = null
-                            if (request != null) viewModel.onInstall(request.first, request.second)
-                        }, modifier = Modifier.fillMaxWidth()) { Text(choice) }
+                    Text("Choose one menu. The selected library is added to the game before installation. Import custom .so files below.")
+                    if (modMenuInstallBusy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator()
+                            Text("Preparing selected library…")
+                        }
+                    }
+                    modSelectionStatus?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    choices.forEach { (label, assetPath, filename) ->
+                        TextButton(
+                            onClick = {
+                                val request = pendingModInstall
+                                if (request != null && !modMenuInstallBusy) {
+                                    modMenuInstallBusy = true
+                                    modSelectionStatus = null
+                                    modMenuScope.launch {
+                                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            runCatching {
+                                                ModLibraryStore.importBundledMenu(context, request.first.appId, assetPath, filename)
+                                            }
+                                        }
+                                        modMenuInstallBusy = false
+                                        val failure = result.exceptionOrNull()
+                                        if (failure == null) {
+                                            showingModSelection = false
+                                            pendingModInstall = null
+                                            viewModel.onInstall(request.first, request.second)
+                                        } else {
+                                            modSelectionStatus = "Could not prepare " + label + ": " + (failure.message ?: "unknown error") + "."
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !modMenuInstallBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(label) }
                     }
                     androidx.compose.material3.HorizontalDivider()
-                    TextButton(onClick = {
-                        showingModSelection = false
-                        showingNativeMods = true
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Import .so file") }
+                    TextButton(
+                        onClick = {
+                            if (!modMenuInstallBusy) {
+                                showingModSelection = false
+                                pendingModInstall = null
+                                showingNativeMods = true
+                            }
+                        },
+                        enabled = !modMenuInstallBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Import .so file") }
                 }
             },
-            confirmButton = { TextButton(onClick = { showingModSelection = false; pendingModInstall = null }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { if (!modMenuInstallBusy) { showingModSelection = false; pendingModInstall = null; modSelectionStatus = null } }, enabled = !modMenuInstallBusy) { Text("Cancel") } },
         )
     }
 """,
@@ -618,7 +722,7 @@ replace_once(
 replace_once(
     rel,
     "        onBack = onBack,\n        onInstall = viewModel::onInstall,\n",
-    "        onBack = onBack,\n        onOpenNativeMods = { showingNativeMods = true },\n        onInstall = { game, dlcs -> pendingModInstall = game to dlcs; showingModSelection = true },\n",
+    "        onBack = onBack,\n        onOpenNativeMods = { showingNativeMods = true },\n        onInstall = { game, dlcs -> pendingModInstall = game to dlcs; showingModSelection = true; modSelectionStatus = null; modMenuInstallBusy = false },\n",
     "open native mods callback",
 )
 replace_once(
