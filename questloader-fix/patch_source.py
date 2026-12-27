@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""Apply the Questloader native .so import/load fix to a clean GamePort source checkout."""
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1]).resolve()
+
+def read(rel):
+    path = root / rel
+    if not path.is_file():
+        raise SystemExit("Missing expected source file: " + rel)
+    return path.read_text(encoding="utf-8")
+
+def write(rel, value):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value, encoding="utf-8")
+
+def replace_once(rel, old, new, label):
+    value = read(rel)
+    count = value.count(old)
+    if count != 1:
+        raise SystemExit("Patch anchor for " + label + " expected once in " + rel + ", found " + str(count))
+    write(rel, value.replace(old, new, 1))
+
+# The selected imported libraries are part of the patch context; paths are stored privately per game.
+rel = "core/patch/src/main/kotlin/app/gameport/core/patch/ApkPatch.kt"
+replace_once(
+    rel,
+    '    val owner: String = DEFAULT_OWNER,\n',
+    '    /** Native Quest mod libraries imported for this game. Streamed into the patched APK; never held in memory. */\n    val modLibraryFiles: List<File> = emptyList(),\n    val owner: String = DEFAULT_OWNER,\n',
+    "PatchContext mod library files",
+)
+
+rel = "core/patch/src/main/kotlin/app/gameport/core/patch/GamePatcher.kt"
+replace_once(
+    rel,
+    "import app.gameport.core.patch.patches.CloudHookPatch\n",
+    "import app.gameport.core.patch.patches.CloudHookPatch\nimport app.gameport.core.patch.patches.ModLibraryPatch\n",
+    "ModLibraryPatch import",
+)
+replace_once(
+    rel,
+    "SteamShimPatch, CloudHookPatch",
+    "SteamShimPatch, ModLibraryPatch, CloudHookPatch",
+    "ModLibraryPatch catalog entry",
+)
+
+# Imported files accompany both normal installs/repatches and early patching during a download.
+rel = "core/install/src/main/kotlin/app/gameport/core/install/GameInstallRepository.kt"
+replace_once(
+    rel,
+    "owner = context.packageName, storeDisguise = disguiseInForce(game.appId), allFilesAccess = gameSettings.get(game.appId).allFilesAccess)",
+    "owner = context.packageName, storeDisguise = disguiseInForce(game.appId), allFilesAccess = gameSettings.get(game.appId).allFilesAccess, modLibraryFiles = ModLibraryStore.list(context, game.appId))",
+    "normal patch context",
+)
+replace_once(
+    rel,
+    "allFilesAccess = gameSettings.get(appId).allFilesAccess), patches)",
+    "allFilesAccess = gameSettings.get(appId).allFilesAccess, modLibraryFiles = ModLibraryStore.list(context, appId)), patches)",
+    "repatch context",
+)
+
+# A changed hook requires already-patched games to be repatched.
+rel = "core/patch/src/main/kotlin/app/gameport/core/patch/PatchVersioning.kt"
+value = read(rel)
+value, count = re.subn(r"const val GENERATION = (\d+)", lambda m: "const val GENERATION = " + str(int(m.group(1)) + 1), value, count=1)
+if count != 1:
+    raise SystemExit("Could not bump patch generation")
+write(rel, value)
+
+# Add the native loader to the in-game hook before the Unity activity begins.
+rel = "hook/src/android/java/app/gameport/hook/GamePortHookProvider.java"
+replace_once(
+    rel,
+    "        if (context == null) return false;\n",
+    "        if (context == null) return false;\n        ModNativeLibraryLoader.schedule(context);\n",
+    "startup native library loader hook",
+)
+
+store = r'''package app.gameport.core.install;
+
+import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/** Imports ARM64 shared objects without loading a complete file into memory. */
+public final class ModLibraryStore {
+    public static final long MAX_IMPORT_BYTES = 1024L * 1024L * 1024L;
+    private static final int BUFFER_BYTES = 64 * 1024;
+
+    private ModLibraryStore() { }
+
+    private static File directory(Context context, int appId) throws IOException {
+        File directory = new File(context.getFilesDir(), "mod-libraries/" + appId);
+        if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
+            throw new IOException("Could not create the mod library folder.");
+        }
+        return directory;
+    }
+
+    public static List<File> list(Context context, int appId) {
+        try {
+            File[] entries = directory(context, appId).listFiles();
+            List<File> result = new ArrayList<>();
+            if (entries != null) {
+                for (File entry : entries) {
+                    if (entry.isFile() && validName(entry.getName()) && entry.length() > 0 && entry.length() <= MAX_IMPORT_BYTES) {
+                        result.add(entry);
+                    }
+                }
+            }
+            result.sort(Comparator.comparing(file -> file.getName().toLowerCase(Locale.ROOT)));
+            return result;
+        } catch (IOException ignored) {
+            return new ArrayList<>();
+        }
+    }
+
+    public static boolean delete(Context context, int appId, String name) {
+        if (!validName(name)) return false;
+        try {
+            File file = new File(directory(context, appId), name);
+            return !file.exists() || file.delete();
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    public static File importLibrary(Context context, int appId, Uri uri) throws IOException {
+        String name = null;
+        Long declaredSize = null;
+        Cursor cursor = null;
+        try {
+            cursor = context.getContentResolver().query(uri,
+                    new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE }, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (nameColumn >= 0) name = cursor.getString(nameColumn);
+                if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) declaredSize = cursor.getLong(sizeColumn);
+            }
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+
+        if (name == null || name.trim().isEmpty()) throw new IOException("The selected file has no usable filename.");
+        name = name.substring(name.lastIndexOf('/') + 1);
+        name = name.substring(name.lastIndexOf('\\') + 1);
+        if (!validName(name)) throw new IOException("Use a native library named libSomething.so.");
+        if (declaredSize != null && (declaredSize <= 0 || declaredSize > MAX_IMPORT_BYTES)) {
+            throw new IOException("A .so file must be smaller than or equal to 1 GiB.");
+        }
+
+        File directory = directory(context, appId);
+        File temporary = new File(directory, "." + name + ".partial");
+        File destination = new File(directory, name);
+        byte[] header = new byte[20];
+        int headerCount = 0;
+        long total = 0L;
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new IOException("Could not open the selected file.");
+            try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+                byte[] buffer = new byte[BUFFER_BYTES];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    if (total + count > MAX_IMPORT_BYTES) throw new IOException("A .so file must be smaller than or equal to 1 GiB.");
+                    if (headerCount < header.length) {
+                        int take = Math.min(count, header.length - headerCount);
+                        System.arraycopy(buffer, 0, header, headerCount, take);
+                        headerCount += take;
+                    }
+                    output.write(buffer, 0, count);
+                    total += count;
+                }
+                output.flush();
+            }
+        } catch (Throwable failure) {
+            // A failed copy must not leave a partial library available to the patcher.
+            // The original exception is preserved below.
+            temporary.delete();
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Could not copy the .so file.", failure);
+        }
+
+        try {
+            if (total < header.length || !isArm64Elf(header)) {
+                throw new IOException("This is not a 64-bit ARM (Quest) ELF shared library.");
+            }
+            if (destination.exists() && !destination.delete()) throw new IOException("Could not replace the existing file.");
+            if (!temporary.renameTo(destination)) throw new IOException("Could not finish importing the .so file.");
+            return destination;
+        } finally {
+            if (temporary.exists()) temporary.delete();
+        }
+    }
+
+    private static boolean validName(String name) {
+        return name != null && name.matches("lib[A-Za-z0-9_.+-]+\\.so");
+    }
+
+    private static boolean isArm64Elf(byte[] header) {
+        return header.length >= 20
+                && (header[0] & 0xff) == 0x7f && header[1] == 'E' && header[2] == 'L' && header[3] == 'F'
+                && header[4] == 2 // ELFCLASS64
+                && header[5] == 1 // little-endian
+                && (header[18] & 0xff) == 0xb7 && header[19] == 0; // EM_AARCH64
+    }
+}
+'''
+write("core/install/src/main/java/app/gameport/core/install/ModLibraryStore.java", store)
+
+mod_patch = r'''package app.gameport.core.patch.patches
+
+import app.gameport.core.patch.ApkPatch
+import app.gameport.core.patch.PatchAssets
+import app.gameport.core.patch.PatchContext
+import app.gameport.core.patch.PatchSession
+import java.io.File
+import java.util.zip.CRC32
+
+/** Inserts user-imported ARM64 mod libraries and records which ones the game hook should load. */
+object ModLibraryPatch : ApkPatch {
+    override val id = "native_mod_libraries"
+    override val recommended = true
+    override val locked = true
+
+    private const val INDEX = "assets/questloader/mod-libraries.txt"
+    private const val MAX_BYTES = 1024L * 1024L * 1024L
+    private val namePattern = Regex("lib[A-Za-z0-9_.+-]+\\.so")
+
+    override fun apply(session: PatchSession, context: PatchContext, assets: PatchAssets) {
+        val previous = session.readFile(INDEX)
+            ?.toString(Charsets.UTF_8)
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { namePattern.matches(it) }
+            ?.toSet()
+            .orEmpty()
+
+        val included = mutableListOf<String>()
+        val uniqueFiles = context.modLibraryFiles
+            .filter { it.isFile && it.length() in 1..MAX_BYTES && namePattern.matches(it.name) }
+            .distinctBy { it.name }
+            .sortedBy { it.name }
+
+        for (file in uniqueFiles) {
+            if (!isArm64Elf(file)) continue
+            val path = "lib/arm64-v8a/" + file.name
+            // Do not replace a game's own native library by accident. A path from our previous index is ours to refresh.
+            if (session.hasFile(path) && file.name !in previous) continue
+
+            val crc = CRC32()
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    crc.update(buffer, 0, read)
+                }
+            }
+            session.replaceFileWithFile(path, file, file.length(), crc.value)
+            included += file.name
+        }
+
+        previous.filterNot { it in included }.forEach { oldName ->
+            session.removeFile("lib/arm64-v8a/" + oldName)
+        }
+        if (included.isEmpty()) {
+            session.removeFile(INDEX)
+        } else {
+            session.addFile(INDEX, included.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    private fun isArm64Elf(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val header = ByteArray(20)
+            var offset = 0
+            while (offset < header.size) {
+                val read = input.read(header, offset, header.size - offset)
+                if (read < 0) return false
+                offset += read
+            }
+            header[0] == 0x7f.toByte() && header[1] == 'E'.code.toByte()
+                    && header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte()
+                    && header[4] == 2.toByte() && header[5] == 1.toByte()
+                    && (header[18].toInt() and 0xff) == 0xb7 && header[19] == 0.toByte()
+        }
+    }.getOrDefault(false)
+}
+'''
+write("core/patch/src/main/kotlin/app/gameport/core/patch/patches/ModLibraryPatch.kt", mod_patch)
+
+loader = r'''package app.gameport.hook;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Loads the selected native menu libraries from the patched game's native library directory. */
+public final class ModNativeLibraryLoader {
+    private static final String TAG = "QLModLoader";
+    private static final String INDEX_ASSET = "questloader/mod-libraries.txt";
+    private static final AtomicBoolean SCHEDULED = new AtomicBoolean(false);
+
+    private ModNativeLibraryLoader() { }
+
+    public static void schedule(Context context) {
+        if (!SCHEDULED.compareAndSet(false, true)) return;
+        final Context appContext = context.getApplicationContext() != null
+                ? context.getApplicationContext() : context;
+        final Handler main = new Handler(Looper.getMainLooper());
+
+        if (appContext instanceof Application) {
+            final Application app = (Application) appContext;
+            app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+                private final AtomicBoolean firstResume = new AtomicBoolean(false);
+
+                @Override public void onActivityResumed(Activity activity) {
+                    if (!firstResume.compareAndSet(false, true)) return;
+                    app.unregisterActivityLifecycleCallbacks(this);
+                    main.postDelayed(new Runnable() {
+                        @Override public void run() { startWorker(appContext); }
+                    }, 2500L);
+                }
+                @Override public void onActivityCreated(Activity a, android.os.Bundle b) { }
+                @Override public void onActivityStarted(Activity a) { }
+                @Override public void onActivityPaused(Activity a) { }
+                @Override public void onActivityStopped(Activity a) { }
+                @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) { }
+                @Override public void onActivityDestroyed(Activity a) { }
+            });
+        } else {
+            main.postDelayed(new Runnable() {
+                @Override public void run() { startWorker(appContext); }
+            }, 3500L);
+        }
+    }
+
+    private static void startWorker(final Context context) {
+        Thread worker = new Thread(new Runnable() {
+            @Override public void run() { loadSelected(context); }
+        }, "QLNativeModLoader");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private static void loadSelected(Context context) {
+        try (InputStream stream = context.getAssets().open(INDEX_ASSET);
+             BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            String filename;
+            while ((filename = reader.readLine()) != null) {
+                filename = filename.trim();
+                if (filename.isEmpty()) continue;
+                if (!filename.matches("lib[A-Za-z0-9_.+-]+\\.so")) {
+                    log(context, "SKIP invalid library name: " + filename);
+                    continue;
+                }
+                String libraryName = filename.substring(3, filename.length() - 3);
+                try {
+                    System.loadLibrary(libraryName);
+                    Log.i(TAG, "Loaded native mod library " + filename);
+                    log(context, "LOADED " + filename);
+                } catch (Throwable failure) {
+                    Log.e(TAG, "Could not load native mod library " + filename, failure);
+                    log(context, "FAILED " + filename + ": " + failure.getClass().getName() + ": " + String.valueOf(failure.getMessage()));
+                }
+            }
+        } catch (java.io.FileNotFoundException noMods) {
+            // No imported mods is a normal case.
+        } catch (Throwable failure) {
+            Log.e(TAG, "Could not read the mod library list", failure);
+            log(context, "FAILED to read library index: " + failure);
+        }
+    }
+
+    private static synchronized void log(Context context, String line) {
+        try {
+            File folder = new File(context.getFilesDir(), "questloader");
+            if (!folder.isDirectory() && !folder.mkdirs()) return;
+            FileOutputStream output = new FileOutputStream(new File(folder, "mod-loader.log"), true);
+            try {
+                output.write((System.currentTimeMillis() + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
+                output.flush();
+            } finally {
+                output.close();
+            }
+        } catch (Throwable ignored) { }
+    }
+}
+'''
+write("hook/src/android/java/app/gameport/hook/ModNativeLibraryLoader.java", loader)
+
+# Add a native-mod manager to the game page. Imports are stored per game and are added at the next repatch.
+manager = r'''package app.gameport.feature.game
+
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import app.gameport.core.install.ModLibraryStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@Composable
+internal fun NativeModManagerDialog(appId: Int, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var files by remember(appId) { mutableStateOf(ModLibraryStore.list(context, appId)) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                busy = true
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { ModLibraryStore.importLibrary(context, appId, uri) }
+                }
+                files = withContext(Dispatchers.IO) { ModLibraryStore.list(context, appId) }
+                status = result.fold(
+                    { file -> "Imported " + file.name + ". Choose Patch Again to add it to the game." },
+                    { error -> "Import failed: " + (error.message ?: "unknown error") },
+                )
+                busy = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Native mod libraries") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Import a 64-bit ARM .so for Quest. Maximum size: 1 GiB per file. Files are streamed to storage; they are not loaded into memory all at once.")
+                Text("Imported libraries are added to the patched game and loaded when it starts. After importing, return to the game page and choose Patch Again.")
+                Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    if (busy) CircularProgressIndicator() else Text("+ Import .so")
+                }
+                status?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                if (files.isEmpty()) {
+                    Text("No imported libraries for this game yet.")
+                } else {
+                    files.forEach { file ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(file.name, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { ModLibraryStore.delete(context, appId, file.name) }
+                                    files = withContext(Dispatchers.IO) { ModLibraryStore.list(context, appId) }
+                                    status = "Removed " + file.name + ". Choose Patch Again to remove it from the patched game."
+                                }
+                            }, enabled = !busy) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+}
+'''
+write("feature/game/src/main/kotlin/app/gameport/feature/game/NativeModManager.kt", manager)
+
+# Wire the manager into the game detail screen.
+rel = "feature/game/src/main/kotlin/app/gameport/feature/game/GameScreen.kt"
+replace_once(
+    rel,
+    "    var explainingStorage by remember { mutableStateOf(false) }\n",
+    "    var explainingStorage by remember { mutableStateOf(false) }\n    var showingNativeMods by remember { mutableStateOf(false) }\n",
+    "native mods dialog state",
+)
+replace_once(
+    rel,
+    "    val shownGame = (uiState as? GameUiState.Content)?.game\n",
+    "    val shownGame = (uiState as? GameUiState.Content)?.game\n    if (showingNativeMods && shownGame != null) {\n        NativeModManagerDialog(appId = shownGame.appId, onDismiss = { showingNativeMods = false })\n    }\n",
+    "native mods dialog",
+)
+replace_once(
+    rel,
+    "        onBack = onBack,\n        onInstall = viewModel::onInstall,\n",
+    "        onBack = onBack,\n        onOpenNativeMods = { showingNativeMods = true },\n        onInstall = viewModel::onInstall,\n",
+    "open native mods callback",
+)
+replace_once(
+    rel,
+    "    onBack: () -> Unit,\n    onInstall: (Game, Set<Int>?) -> Unit,\n",
+    "    onBack: () -> Unit,\n    onOpenNativeMods: () -> Unit = {},\n    onInstall: (Game, Set<Int>?) -> Unit,\n",
+    "native mods callback parameter",
+)
+replace_once(
+    rel,
+    "            Row(\n                // (The status bar is already left free by the page's scaffold: it is not counted twice.)\n",
+    "            if (uiState is GameUiState.Content) {\n                Row(Modifier.align(Alignment.TopEnd).padding(end = 24.dp, top = 16.dp)) {\n                    GlassButton(onClick = onOpenNativeMods) { Text(\"NATIVE MODS\") }\n                }\n            }\n            Row(\n                // (The status bar is already left free by the page's scaffold: it is not counted twice.)\n",
+    "native mods page button",
+)
+
+# Ensure this is a development build visibly based on the updated source. The workflow builds debug, not a release-signed app.
+print("Applied native-mod import and load fixes to " + str(root))
