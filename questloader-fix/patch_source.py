@@ -24,6 +24,13 @@ def replace_once(rel, old, new, label):
         raise SystemExit("Patch anchor for " + label + " expected once in " + rel + ", found " + str(count))
     write(rel, value.replace(old, new, 1))
 
+# Preserve the uploaded Questloader package name and move the version code forward.
+replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader"', "Questloader application ID")
+replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 18", "Questloader version code")
+replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8"', "Questloader version name")
+replace_once("app/build.gradle.kts", 'applicationIdSuffix = ".dev"', 'applicationIdSuffix = ""', "keep Questloader package ID")
+replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader</string>', "Questloader launcher label")
+
 # The selected imported libraries are part of the patch context; paths are stored privately per game.
 rel = "core/patch/src/main/kotlin/app/gameport/core/patch/ApkPatch.kt"
 replace_once(
@@ -128,17 +135,31 @@ public final class ModLibraryStore {
         return directory;
     }
 
+    /** The original QLImport component kept uploads here; continue reading that folder after upgrading. */
+    private static File legacyDirectory(Context context) {
+        return new File(context.getFilesDir(), "mod_imports");
+    }
+
     public static List<File> list(Context context, int appId) {
         try {
-            File[] entries = directory(context, appId).listFiles();
-            List<File> result = new ArrayList<>();
-            if (entries != null) {
-                for (File entry : entries) {
+            java.util.Map<String, File> byName = new java.util.LinkedHashMap<>();
+            File[] legacy = legacyDirectory(context).listFiles();
+            if (legacy != null) {
+                for (File entry : legacy) {
                     if (entry.isFile() && validName(entry.getName()) && entry.length() > 0 && entry.length() <= MAX_IMPORT_BYTES) {
-                        result.add(entry);
+                        byName.put(entry.getName(), entry);
                     }
                 }
             }
+            File[] current = directory(context, appId).listFiles();
+            if (current != null) {
+                for (File entry : current) {
+                    if (entry.isFile() && validName(entry.getName()) && entry.length() > 0 && entry.length() <= MAX_IMPORT_BYTES) {
+                        byName.put(entry.getName(), entry);
+                    }
+                }
+            }
+            List<File> result = new ArrayList<>(byName.values());
             result.sort(Comparator.comparing(file -> file.getName().toLowerCase(Locale.ROOT)));
             return result;
         } catch (IOException ignored) {
@@ -160,7 +181,10 @@ public final class ModLibraryStore {
         if (!validName(name)) return false;
         try {
             File file = new File(directory(context, appId), name);
-            return !file.exists() || file.delete();
+            File legacy = new File(legacyDirectory(context), name);
+            boolean localOk = !file.exists() || file.delete();
+            boolean legacyOk = !legacy.exists() || legacy.delete();
+            return localOk && legacyOk;
         } catch (IOException ignored) {
             return false;
         }
@@ -391,10 +415,32 @@ public final class ModNativeLibraryLoader {
 
     private static void startWorker(final Context context) {
         Thread worker = new Thread(new Runnable() {
-            @Override public void run() { loadSelected(context); }
+            @Override public void run() {
+                final long deadline = android.os.SystemClock.uptimeMillis() + 60000L;
+                while (android.os.SystemClock.uptimeMillis() < deadline) {
+                    if (isUnityMapped()) {
+                        // The loader is present before the game's managed assemblies start.
+                        try { Thread.sleep(150L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); return; }
+                        loadSelected(context);
+                        return;
+                    }
+                    try { Thread.sleep(100L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); return; }
+                }
+                log(context, "FAILED timed out waiting for Unity libil2cpp.so; imported mods were not loaded");
+            }
         }, "QLNativeModLoader");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    private static boolean isUnityMapped() {
+        try (BufferedReader maps = new BufferedReader(new java.io.FileReader("/proc/self/maps"))) {
+            String line;
+            while ((line = maps.readLine()) != null) {
+                if (line.contains("libil2cpp.so")) return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
     }
 
     private static void loadSelected(Context context) {
