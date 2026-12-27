@@ -43,10 +43,12 @@ jobs:
       - name: Install Android SDK components for the in-game hook
         shell: bash
         run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          test -x "$SDKMANAGER"
           set +o pipefail
-          yes | sdkmanager --licenses || true
+          yes | "$SDKMANAGER" --licenses || true
           set -o pipefail
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platform-tools" "platforms;android-37" "build-tools;36.0.0"
 
       - name: Apply native-mod and 1 GiB importer fix
         run: python3 patch-bundle/questloader-fix/patch_source.py source
