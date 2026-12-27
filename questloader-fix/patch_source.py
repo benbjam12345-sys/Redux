@@ -576,19 +576,49 @@ rel = "feature/game/src/main/kotlin/app/gameport/feature/game/GameScreen.kt"
 replace_once(
     rel,
     "    var explainingStorage by remember { mutableStateOf(false) }\n",
-    "    var explainingStorage by remember { mutableStateOf(false) }\n    var showingNativeMods by remember { mutableStateOf(false) }\n",
+    "    var explainingStorage by remember { mutableStateOf(false) }\n    var showingNativeMods by remember { mutableStateOf(false) }\n    var showingModSelection by remember { mutableStateOf(false) }\n    var pendingModInstall by remember { mutableStateOf<Pair<Game, Set<Int>?>?>(null) }\n",
     "native mods dialog state",
 )
 replace_once(
     rel,
     "    val shownGame = (uiState as? GameUiState.Content)?.game\n",
-    "    val shownGame = (uiState as? GameUiState.Content)?.game\n    if (showingNativeMods && shownGame != null) {\n        NativeModManagerDialog(appId = shownGame.appId, onDismiss = { showingNativeMods = false })\n    }\n",
+    """    val shownGame = (uiState as? GameUiState.Content)?.game
+    if (showingNativeMods && shownGame != null) {
+        NativeModManagerDialog(appId = shownGame.appId, onDismiss = { showingNativeMods = false })
+    }
+    if (showingModSelection && pendingModInstall != null) {
+        val choices = listOf("II Reborn", "Mango", "Sakuraas", "Utilla")
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showingModSelection = false; pendingModInstall = null },
+            title = { Text("Select mod menu / mods") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose a menu before installing the game. Imported .so libraries are managed separately.")
+                    choices.forEach { choice ->
+                        TextButton(onClick = {
+                            val request = pendingModInstall
+                            showingModSelection = false
+                            pendingModInstall = null
+                            if (request != null) viewModel.onInstall(request.first, request.second)
+                        }, modifier = Modifier.fillMaxWidth()) { Text(choice) }
+                    }
+                    androidx.compose.material3.HorizontalDivider()
+                    TextButton(onClick = {
+                        showingModSelection = false
+                        showingNativeMods = true
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Import .so file") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showingModSelection = false; pendingModInstall = null }) { Text("Cancel") } },
+        )
+    }
+""",
     "native mods dialog",
 )
 replace_once(
     rel,
     "        onBack = onBack,\n        onInstall = viewModel::onInstall,\n",
-    "        onBack = onBack,\n        onOpenNativeMods = { showingNativeMods = true },\n        onInstall = viewModel::onInstall,\n",
+    "        onBack = onBack,\n        onOpenNativeMods = { showingNativeMods = true },\n        onInstall = { game, dlcs -> pendingModInstall = game to dlcs; showingModSelection = true },\n",
     "open native mods callback",
 )
 replace_once(
