@@ -1,0 +1,76 @@
+name: Build fixed Questloader APK
+
+on:
+  push:
+    branches:
+      - questloader-fixed-mod-loader
+    paths:
+      - "questloader-fix/**"
+      - ".github/workflows/build-questloader.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Questloader with native .so loading
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this fix and build instructions
+        uses: actions/checkout@v4
+        with:
+          repository: benbjam12345-sys/Redux
+          ref: questloader-fixed-mod-loader
+          path: patch-bundle
+
+      - name: Checkout the app source
+        uses: actions/checkout@v4
+        with:
+          repository: gameport-project/gameport-app
+          ref: main
+          path: source
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components for the in-game hook
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses || true
+          set -o pipefail
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Apply native-mod and 1 GiB importer fix
+        run: python3 patch-bundle/questloader-fix/patch_source.py source
+
+      - name: Rebuild the in-game hook DEX
+        working-directory: source
+        run: scripts/build_hook.sh
+
+      - name: Build and test the fixed app
+        working-directory: source
+        run: ./gradlew assembleDebug testDebugUnitTest :core:model:test --stacktrace
+
+      - name: Name the APK and record its checksum
+        run: |
+          cp source/app/build/outputs/apk/debug/app-debug.apk Questloader-1v1.8-fixed.apk
+          sha256sum Questloader-1v1.8-fixed.apk | tee Questloader-1v1.8-fixed.sha256
+          ls -lh Questloader-1v1.8-fixed.apk
+
+      - name: Upload the rebuilt APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Questloader-1v1.8-fixed-apk
+          path: |
+            Questloader-1v1.8-fixed.apk
+            Questloader-1v1.8-fixed.sha256
+          if-no-files-found: error
+          retention-days: 14
