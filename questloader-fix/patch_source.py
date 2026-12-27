@@ -80,6 +80,15 @@ replace_once(
     "repatch native-library storage estimate",
 )
 
+# The upstream source currently asks for API 37, which is not present on the build runner.
+# Compile this distributable debug APK against API 36 instead.
+replace_once(
+    "build-logic/convention/src/main/kotlin/ProjectExtensions.kt",
+    "internal const val COMPILE_SDK = 37",
+    "internal const val COMPILE_SDK = 36",
+    "compile SDK fallback",
+)
+
 # A changed hook requires already-patched games to be repatched.
 rel = "core/patch/src/main/kotlin/app/gameport/core/patch/PatchVersioning.kt"
 value = read(rel)
