@@ -448,14 +448,10 @@ public final class ModNativeLibraryLoader {
     }
 
     private static void startWorker(final Context context) {
-        // GamePortHookProvider is created before the game's Activity. Begin immediately on a
-        // worker thread: waiting for libil2cpp.so can miss the init hook window, while a library
-        // that waits for Unity must not block Android's main thread from starting the Activity.
-        Thread worker = new Thread(new Runnable() {
-            @Override public void run() { loadSelected(context); }
-        }, "QLNativeModLoader");
-        worker.setDaemon(true);
-        worker.start();
+        // ContentProvider.onCreate runs before the game's Activity. Load synchronously here so
+        // JNI_OnLoad can register an IL2CPP-init hook before Unity begins loading its native runtime.
+        // The libraries are expected to return from JNI_OnLoad after installing their own init hooks.
+        loadSelected(context);
     }
 
     private static boolean isUnityMapped() {
