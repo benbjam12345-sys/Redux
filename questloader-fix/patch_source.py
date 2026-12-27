@@ -61,6 +61,24 @@ replace_once(
     "allFilesAccess = gameSettings.get(appId).allFilesAccess, modLibraryFiles = ModLibraryStore.list(context, appId)), patches)",
     "repatch context",
 )
+replace_once(
+    rel,
+    'check(stillToCome + SpaceNeeds.toPatch(input.length()) <= directory.usableSpace) { "no room to patch early" }',
+    'check(stillToCome + SpaceNeeds.toPatch(input.length()) + ModLibraryStore.totalBytes(context, game.appId) <= directory.usableSpace) { "no room to patch early" }',
+    "early-patch native-library storage estimate",
+)
+replace_once(
+    rel,
+    'if (!patchedEarly) notEnoughSpaceToPatch(directory, downloaded)?.let { return@launch fail(game.appId, it) }',
+    'if (!patchedEarly) notEnoughSpaceToPatch(directory, downloaded, ModLibraryStore.totalBytes(context, game.appId))?.let { return@launch fail(game.appId, it) }',
+    "normal-patch native-library storage estimate",
+)
+replace_once(
+    rel,
+    'private fun notEnoughSpaceToPatch(directory: File, apks: List<File>): InstallError? {\n        val needed = SpaceNeeds.toPatch(apks.sumOf { it.length() })',
+    'private fun notEnoughSpaceToPatch(directory: File, apks: List<File>, extraBytes: Long = 0L): InstallError? {\n        val needed = SpaceNeeds.toPatch(apks.sumOf { it.length() }) + extraBytes',
+    "repatch native-library storage estimate",
+)
 
 # A changed hook requires already-patched games to be repatched.
 rel = "core/patch/src/main/kotlin/app/gameport/core/patch/PatchVersioning.kt"
@@ -126,6 +144,16 @@ public final class ModLibraryStore {
         } catch (IOException ignored) {
             return new ArrayList<>();
         }
+    }
+
+    public static long totalBytes(Context context, int appId) {
+        long total = 0L;
+        for (File file : list(context, appId)) {
+            long size = file.length();
+            if (Long.MAX_VALUE - total < size) return Long.MAX_VALUE;
+            total += size;
+        }
+        return total;
     }
 
     public static boolean delete(Context context, int appId, String name) {
