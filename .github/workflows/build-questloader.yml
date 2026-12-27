@@ -16,9 +16,6 @@ jobs:
   build:
     name: Build Questloader with native .so loading
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout this fix and build instructions
         uses: actions/checkout@v4
@@ -39,16 +36,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Install Android SDK components for the in-game hook
-        shell: bash
-        run: |
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
-          test -x "$SDKMANAGER"
-          set +o pipefail
-          yes | "$SDKMANAGER" --licenses || true
-          set -o pipefail
-          "$SDKMANAGER" --channel=3 "platform-tools" "platforms;android-37" "build-tools;36.0.0"
 
       - name: Apply native-mod and 1 GiB importer fix
         run: python3 patch-bundle/questloader-fix/patch_source.py source
