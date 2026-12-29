@@ -121,7 +121,6 @@ class MainActivity : Activity() {
         addSection(left, "INSTALLED LIBRARY")
         addText(left, "Search by game name, such as Gorilla Tag.", 12f, 0xFFB6C0CA.toInt())
 
-        val marked = fanGames()
         val apps = getLaunchableApps().sortedWith(
             compareByDescending<LaunchableApp> { marked.contains(it.packageName) }
                 .thenBy { it.label.lowercase(Locale.ROOT) }
