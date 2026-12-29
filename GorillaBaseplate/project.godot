@@ -4,7 +4,7 @@ config_version=5
 config/name="Gorilla Baseplate Movement"
 run/main_scene="res://Main.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
-config/description="A minimal standalone Quest VR movement prototype with a black baseplate and Gorilla-style hand locomotion."
+config/description="Quest VR movement prototype with Gorilla-style hand locomotion, black baseplate, and blue sky with clouds."
 
 [display]
 window/size/viewport_width=1280
@@ -18,7 +18,7 @@ window/handheld/orientation=1
 textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-environment/defaults/default_clear_color=Color(0.105, 0.105, 0.12, 1)
+environment/defaults/default_clear_color=Color(0.46, 0.73, 0.97, 1)
 
 [xr]
 openxr/enabled=true
