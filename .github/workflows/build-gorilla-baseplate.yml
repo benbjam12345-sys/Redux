@@ -68,10 +68,17 @@ jobs:
           cd GorillaBaseplate
           mkdir -p build
           "$GODOT_BIN" --headless --editor --path . --quit
-          "$GODOT_BIN" --headless --path . --export-debug "Quest" build/GorillaBaseplateMovement.apk
+          "$GODOT_BIN" --headless --path . --install-android-build-template
+          test -d android
+          "$GODOT_BIN" --headless --path . --export-debug "Meta Quest VR Game" build/GorillaBaseplateMovement.apk
           test -s build/GorillaBaseplateMovement.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging build/GorillaBaseplateMovement.apk > build/apk-badging.txt
           sed -n '1,12p' build/apk-badging.txt
+          unzip -l build/GorillaBaseplateMovement.apk | grep -q "lib/arm64-v8a/libopenxr_loader.so"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree build/GorillaBaseplateMovement.apk AndroidManifest.xml > build/apk-manifest.txt
+          grep -q "org.khronos.openxr.intent.category.IMMERSIVE_HMD" build/apk-manifest.txt
+          grep -q "android.hardware.vr.headtracking" build/apk-manifest.txt
+          echo "Verified OpenXR Android loader + immersive HMD manifest."
           sha256sum build/GorillaBaseplateMovement.apk
 
       - name: Upload APK artifact
