@@ -380,33 +380,77 @@ class MainActivity : Activity() {
             render("Input check failed: " + errors.joinToString(" ") + " Import a correct DLL/SO file and try again.")
             return
         }
-        render("STEP 1 COMPLETE — VALIDATION PASSED. Target found; " + mods.size +
-            " uploaded mod file(s) are readable. You can now open Step 2. This confirms file integrity only; it does not prove that the mod matches the game or can be loaded.")
+        val targetPackage = selectedTargetPackageId()
+        val targetLooksLikeCoreTag = targetPackage.equals("com.CoreLLCs.CoreTag", ignoreCase = true) ||
+            (currentTargetName()?.contains("Core Tag", ignoreCase = true) == true)
+        val hasSeralythMenu = mods.any { it.name.contains("seralyth", ignoreCase = true) }
+        if (targetLooksLikeCoreTag && hasSeralythMenu) {
+            render("FILE CHECK PASSED — COMPATIBILITY NOT PASSED. This target is Core Tag, but the uploaded file is Seralyth Menu. The file can be read, but that does not make it a Core Tag mod. Step 2 will explain the mismatch; no patch has been applied.")
+        } else {
+            render("STEP 1 COMPLETE — FILE VALIDATION PASSED. Target found; " + mods.size +
+                " uploaded mod file(s) are readable. This is only a file check, not a successful game patch. Open Step 2 for compatibility details.")
+        }
+    }
+
+    private fun selectedTargetPackageId(): String? {
+        selectedPackage?.let { return it }
+        val path = selectedApkPath ?: return null
+        val apk = File(path)
+        return try {
+            packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun showRestrictionNotice() {
         val target = currentTargetName() ?: "No target selected"
-        val packageId = when {
-            selectedPackage != null -> selectedPackage
-            selectedApkPath != null -> {
-                val f = File(selectedApkPath!!)
-                try { packageManager.getPackageArchiveInfo(f.absolutePath, 0)?.packageName } catch (_: Exception) { null }
-            }
-            else -> null
-        }
+        val packageId = selectedTargetPackageId()
         val mods = targetMods()
-        val message = when {
-            activeTargetKey() == null ->
-                "Select an installed game or import a fan-game APK first, then run Step 1."
-            mods.isEmpty() ->
-                "No uploaded mod files were found for this target. Add a DLL/SO in Step 1 and validate again."
-            else ->
-                "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
-                "\nUploaded files: " + mods.size +
-                "\n\nStep 1 passed. This build does not include a patch adapter for this package, so it cannot honestly report that restrictions were removed or create a working modified APK. Arbitrary DLL/SO files require a loader compatible with this exact game's engine and version. No game code has been changed."
+        val looksLikeCoreTag = packageId.equals("com.CoreLLCs.CoreTag", ignoreCase = true) ||
+            target.contains("Core Tag", ignoreCase = true)
+        val hasSeralythMenu = mods.any { it.name.contains("seralyth", ignoreCase = true) }
+        val hasDll = mods.any { it.extension.equals("dll", ignoreCase = true) }
+        val hasSo = mods.any { it.extension.equals("so", ignoreCase = true) }
+
+        val title: String
+        val message: String
+        when {
+            activeTargetKey() == null -> {
+                title = "Step 2 needs a target"
+                message = "Select an installed fan game or import its APK first, then run Step 1."
+            }
+            mods.isEmpty() -> {
+                title = "Step 2 needs a mod file"
+                message = "No uploaded DLL/SO was found for this target. Import a mod in Step 1, then validate again."
+            }
+            looksLikeCoreTag && hasSeralythMenu -> {
+                title = "Compatibility mismatch"
+                message = "Target APK: " + target + "\nPackage: " + (packageId ?: "unknown") +
+                    "\nUploaded mod: Seralyth Menu\n\nThe selected APK is Core Tag, while Seralyth Menu is documented as a Gorilla Tag plugin. This upload is readable, but the app has no evidence that this DLL supports Core Tag. It cannot turn a Gorilla Tag DLL into a Core Tag mod by removing restrictions. No patch was applied and no modified APK was created. Use a Core Tag-compatible mod build with a compatible Android loader."
+            }
+            hasDll -> {
+                title = "DLL compatibility not established"
+                message = "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
+                    "\nUploaded files: " + mods.size +
+                    "\n\nThe file check passed, but a DLL does not automatically become a working Quest mod when it is uploaded. A target-compatible loader and a mod build that supports this game's engine/version are required. This app has no patch adapter for the selected target, so Step 2 cannot remove restrictions or produce a working modified APK. No game code has been changed."
+            }
+            hasSo -> {
+                title = "Native library check"
+                message = "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
+                    "\nUploaded files: " + mods.size +
+                    "\n\nThe .so file is stored and readable, but its ABI, entry point, and compatibility with this game's loader have not been verified. A .so file alone does not activate a mod. This app has no patch adapter for this target, so no modified APK was produced."
+            }
+            else -> {
+                title = "No compatible patch adapter"
+                message = "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
+                    "\nUploaded files: " + mods.size +
+                    "\n\nThe file check passed, but no compatible patch adapter is registered for this game's package. Step 2 cannot truthfully report that restrictions were removed. No game code has been changed and no modified APK was produced."
+            }
         }
+
         AlertDialog.Builder(this)
-            .setTitle(if (activeTargetKey() != null && mods.isNotEmpty()) "Step 2 compatibility result" else "Step 2 needs input")
+            .setTitle(title)
             .setMessage(message)
             .setPositiveButton("OK", null)
             .show()
