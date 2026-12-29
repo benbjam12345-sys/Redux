@@ -3,6 +3,7 @@ package com.fanforge.quest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -19,7 +20,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 
-/** Fan-game APK and mod-profile manager. No generic code injection or protection bypass. */
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("fanforge_settings", MODE_PRIVATE) }
     private var selectedPackage: String? = null
@@ -30,170 +30,302 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         selectedPackage = prefs.getString("selected_package", null)
         selectedApkPath = prefs.getString("selected_apk_target", null)
         render()
     }
 
-    private fun fanGames() =
+    private fun fanGames(): MutableSet<String> =
         (prefs.getStringSet("fan_game_packages", emptySet()) ?: emptySet()).toMutableSet()
 
-    private fun saveFanGames(value: Set<String>) =
-        prefs.edit().putStringSet("fan_game_packages", value.toSet()).apply()
-
-    private fun targetKey(): String? {
-        selectedPackage?.let { return "installed_$it" }
-        val file = selectedApkPath?.let(::File) ?: return null
-        if (!file.exists()) return null
-        return "imported_" + file.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    private fun saveFanGames(packages: Set<String>) {
+        prefs.edit().putStringSet("fan_game_packages", packages.toSet()).apply()
     }
 
-    private fun targetMods(): List<File> {
-        val key = targetKey() ?: return emptyList()
-        return File(File(File(filesDir, "targets"), key), "mods").listFiles()
-            ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in setOf("dll", "so") }
-            ?.sortedBy { it.name.lowercase(Locale.ROOT) }.orEmpty()
+    private fun activeTargetKey(): String? {
+        selectedPackage?.let { return "installed_" + it }
+        val path = selectedApkPath ?: return null
+        val apk = File(path)
+        if (!apk.isFile) return null
+        return "imported_" + apk.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_")
     }
 
-    private fun preparedApk(): File? = File(filesDir, "prepared").listFiles()
+    private fun targetModDirectory(): File? {
+        val key = activeTargetKey() ?: return null
+        return File(File(File(filesDir, "targets"), key), "mods")
+    }
+
+    private fun targetMods(): List<File> = targetModDirectory()?.listFiles()
+        ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in setOf("dll", "so") }
+        ?.sortedBy { it.name.lowercase(Locale.ROOT) }.orEmpty()
+
+    private fun latestPreparedApk(): File? = File(filesDir, "prepared").listFiles()
         ?.filter { it.isFile && it.extension.equals("apk", true) }
         ?.maxByOrNull { it.lastModified() }
 
-    private fun render(message: String? = null) {
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(28))
+    private fun render(notice: String? = null) {
+        val marked = fanGames()
+        selectedPackage?.let { if (!marked.contains(it)) selectedPackage = null }
+        if (selectedApkPath != null && !File(selectedApkPath!!).isFile) selectedApkPath = null
+        if (selectedPackage != null && selectedApkPath != null) selectedApkPath = null
+        prefs.edit().putString("selected_package", selectedPackage)
+            .putString("selected_apk_target", selectedApkPath).apply()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF080808.toInt())
         }
-        setContentView(ScrollView(this).apply { isFillViewport = true; addView(page) })
+        setContentView(root)
 
-        text(page, "FANFORGE QUEST", 28f, 0xFFFF3434.toInt(), true)
-        text(page, "Fan-game APK + mod workflow", 16f, 0xFFEAEAEA.toInt(), true)
-        text(page, "Scan installed apps or import a fan-game APK. Mod files stay separated by target.", 13f, 0xFFBDBDBD.toInt())
-        if (!message.isNullOrBlank()) text(page, message, 14f, 0xFFFF8A80.toInt(), true)
-
-        section(page, "THREE-STEP WORKFLOW")
-        step(page, "STEP 1  •  PATCH", "Choose a fan-game target and import a .DLL or .SO. Validate the inputs.") {
-            validateInputs()
+        val leftScroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(0xFF101010.toInt())
         }
-        step(page, "STEP 2  •  REMOVE RESTRICTIONS", "A game-specific, authorized patch adapter is required. Generic restriction removal is unavailable.") {
-            AlertDialog.Builder(this)
-                .setTitle("Game-specific support required")
-                .setMessage("No patch adapter for this fan game is included. This build has not removed any protection. A real modified APK requires the exact target APK and a compatible loader integration; otherwise the APK may install but the mod will not run.")
-                .setPositiveButton("OK", null).show()
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(14), dp(26))
         }
-        val output = preparedApk()
-        val installButton = button("STEP 3  •  INSTALL MODIFIED APK", if (output != null) 0xFF8A1717.toInt() else 0xFF292929.toInt()) {
-            if (output == null) render("No modified APK has been generated. The current build validates inputs but does not patch or re-sign a game APK.")
-            else installApk(output)
+        leftScroll.addView(left)
+        root.addView(leftScroll, LinearLayout.LayoutParams(0, -1, 0.39f))
+
+        val rightScroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(0xFF080808.toInt())
         }
-        installButton.isEnabled = output != null
-        page.addView(installButton, fullButtonParams())
-        text(page, if (output == null) "Waiting for a real modified APK output." else "Ready: ${output.name}", 12f, 0xFFBDBDBD.toInt())
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(28))
+        }
+        rightScroll.addView(right)
+        root.addView(rightScroll, LinearLayout.LayoutParams(0, -1, 0.61f))
 
-        fullButton(page, "IMPORT FAN-GAME APK", 0xFFB71C1C.toInt()) { pick(PickerMode.APK) }
-        section(page, "IMPORTED APK FILES")
-        showApks(page)
-
-        val installed = selectedPackage?.let { pkg -> getLaunchableApps().firstOrNull { it.packageName == pkg } }
-        val apkTarget = selectedApkPath?.let(::File)?.takeIf { it.exists() }
-        section(page, "SELECTED TARGET")
-        when {
-            installed != null -> {
-                text(page, installed.label, 18f, 0xFFFFFFFF.toInt(), true)
-                text(page, installed.packageName, 11f, 0xFF9E9E9E.toInt())
-                fullButton(page, "LAUNCH SELECTED GAME") { launchGame(installed.packageName) }
-            }
-            apkTarget != null -> {
-                text(page, apkTarget.name, 18f, 0xFFFFFFFF.toInt(), true)
-                text(page, "Imported APK • ${bytes(apkTarget.length())}", 12f, 0xFF9E9E9E.toInt())
-                fullButton(page, "INSTALL ORIGINAL APK") { installApk(apkTarget) }
-            }
-            else -> text(page, "Select a marked installed fan game below, or choose USE AS TARGET on an imported APK.", 13f, 0xFFBDBDBD.toInt())
+        // LEFT SIDE: library and APK input.
+        addText(left, "FANFORGE", 25f, 0xFFFF3434.toInt(), true)
+        addText(left, "YOUR GAMES", 21f, 0xFFFFFFFF.toInt(), true)
+        addText(left, "Choose an installed game or import a fan-game APK.", 13f, 0xFFBDBDBD.toInt())
+        addButton(left, "↻  SCAN LIBRARY", 0xFF292929.toInt()) {
+            render("Library refreshed. Choose a game on the left or import an APK.")
+        }
+        addButton(left, "+  IMPORT GAME APK", 0xFFB71C1C.toInt()) {
+            openPicker(PickerMode.APK)
         }
 
-        section(page, "MOD FILES FOR SELECTED TARGET")
-        if (targetKey() == null) {
-            text(page, "Choose a target before importing a mod.", 13f, 0xFF9E9E9E.toInt())
-        } else {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(button("IMPORT .DLL / .SO", 0xFF7F1717.toInt()) { pick(PickerMode.MOD) }, weightParams())
-            row.addView(button("CLEAR TARGET") {
-                selectedPackage = null; selectedApkPath = null
-                prefs.edit().remove("selected_package").remove("selected_apk_target").apply()
-                render("Target cleared.")
-            }, weightParams())
-            page.addView(row)
-            val mods = targetMods()
-            if (mods.isEmpty()) text(page, "No mods imported for this target.", 13f, 0xFF9E9E9E.toInt())
-            mods.forEach { file ->
-                val rowMod = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                info.addView(textView(file.name, 14f, 0xFFEAEAEA.toInt(), true))
-                info.addView(textView("${file.extension.uppercase(Locale.ROOT)} • ${bytes(file.length())} • STORED, NOT LOADED", 10f, 0xFFFFA0A0.toInt()))
-                rowMod.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-                rowMod.addView(button("DELETE") {
-                    file.delete()
-                    render("Removed ${file.name} from this profile.")
-                }, LinearLayout.LayoutParams(-2, dp(42)))
-                page.addView(rowMod, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-            }
-        }
+        addSection(left, "IMPORTED APKS")
+        renderApks(left)
 
-        section(page, "INSTALLED APP LIBRARY")
-        text(page, "Only apps you explicitly mark as fan games get a profile here.", 12f, 0xFF9E9E9E.toInt())
-        val marked = fanGames()
-        val apps = getLaunchableApps().sortedWith(compareByDescending<LaunchableApp> { marked.contains(it.packageName) }.thenBy { it.label.lowercase(Locale.ROOT) })
-        if (apps.isEmpty()) text(page, "No launchable apps found.", 13f, 0xFFBDBDBD.toInt())
+        addSection(left, "INSTALLED LIBRARY")
+        addText(left, "Tap SELECT on a game to make its profile active.", 12f, 0xFF9E9E9E.toInt())
+        val apps = getLaunchableApps().sortedWith(
+            compareByDescending<LaunchableApp> { marked.contains(it.packageName) }
+                .thenBy { it.label.lowercase(Locale.ROOT) }
+        )
+        if (apps.isEmpty()) addText(left, "No launchable apps found.", 14f, 0xFFBDBDBD.toInt())
         apps.forEach { app ->
-            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(9), dp(10), dp(9)); setBackgroundColor(0xFF151515.toInt()) }
-            text(card, app.label, 16f, 0xFFFFFFFF.toInt(), true)
-            text(card, app.packageName, 10f, 0xFF9E9E9E.toInt())
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val isMarked = marked.contains(app.packageName)
-            row.addView(button(if (isMarked) "REMOVE FAN-GAME TAG" else "MARK AS FAN GAME", if (isMarked) 0xFF333333.toInt() else 0xFF7F1717.toInt()) {
-                val updated = fanGames()
-                if (isMarked) { updated.remove(app.packageName); if (selectedPackage == app.packageName) selectedPackage = null }
-                else updated.add(app.packageName)
-                saveFanGames(updated)
-                render(if (isMarked) "Fan-game tag removed." else "Fan-game profile created.")
-            }, weightParams())
-            if (isMarked) row.addView(button("SELECT TARGET") {
-                selectedPackage = app.packageName; selectedApkPath = null
-                prefs.edit().putString("selected_package", app.packageName).remove("selected_apk_target").apply()
-                render("Selected ${app.label}.")
-            }, weightParams())
-            card.addView(row)
-            page.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+            val isSelected = selectedPackage == app.packageName
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setBackgroundColor(if (isSelected) 0xFF3A1717.toInt() else 0xFF1A1A1A.toInt())
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { selectInstalledGame(app) }
+            }
+            addText(card, app.label, 15f, 0xFFFFFFFF.toInt(), true)
+            addText(card, app.packageName, 10f, 0xFF9E9E9E.toInt())
+            addText(card, if (isSelected) "SELECTED GAME" else if (marked.contains(app.packageName)) "FAN-GAME PROFILE" else "INSTALLED APP",
+                10f, if (isSelected) 0xFFFF7777.toInt() else 0xFFBDBDBD.toInt(), true)
+            addButton(card, if (isSelected) "SELECTED ✓" else "SELECT GAME",
+                if (isSelected) 0xFF7F1717.toInt() else 0xFF303030.toInt()) {
+                selectInstalledGame(app)
+            }
+            left.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
         }
-        section(page, "COMPATIBILITY NOTE")
-        text(page, "This build does not bypass protections or inject code into another app. Android apps are sandboxed. A real mod needs a loader compatible with the exact fan game, engine version, and Quest architecture. A Windows DLL does not automatically work on Android. Stored files are not active mods.", 12f, 0xFFBDBDBD.toInt())
-        prefs.edit().putString("selected_package", selectedPackage).putString("selected_apk_target", selectedApkPath).apply()
+
+        // RIGHT SIDE: selected target plus three large clickable step boxes.
+        addText(right, "PATCH WORKFLOW", 25f, 0xFFFFFFFF.toInt(), true)
+        addText(right, "Choose a game or import an APK on the left, then click each step.", 14f, 0xFFBDBDBD.toInt())
+        if (!notice.isNullOrBlank()) {
+            val noticeCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setBackgroundColor(0xFF321818.toInt())
+            }
+            addText(noticeCard, notice, 13f, 0xFFFFB7B7.toInt(), true)
+            right.addView(noticeCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+
+        val targetCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(0xFF202020.toInt())
+        }
+        addText(targetCard, "SELECTED TARGET", 13f, 0xFFFF5252.toInt(), true)
+        addText(targetCard, currentTargetName() ?: "No game or APK selected", 19f, 0xFFFFFFFF.toInt(), true)
+        addText(targetCard, when {
+            selectedPackage != null -> selectedPackage!!
+            selectedApkPath != null -> "Imported APK: " + File(selectedApkPath!!).name
+            else -> "Select a game on the left or press IMPORT GAME APK."
+        }, 12f, 0xFFBDBDBD.toInt())
+        if (activeTargetKey() != null) addText(targetCard, targetMods().size.toString() + " mod file(s) stored for this target",
+            12f, 0xFFAAAAAA.toInt())
+        right.addView(targetCard, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(10); bottomMargin = dp(10)
+        })
+
+        addStepCard(
+            right, "1", "PATCH",
+            "Choose a target and add your .DLL or .SO file. This step checks the files and explains what is missing.",
+            "PATCH / VALIDATE INPUTS", 0xFF3A1515.toInt(),
+            action = { validatePatchInputs() },
+            extraButton = "IMPORT DLL / SO",
+            extraAction = { openPicker(PickerMode.MOD) }
+        )
+        addStepCard(
+            right, "2", "REMOVE RESTRICTIONS",
+            "Click to check compatibility status. Real patching requires support for this exact fan game.",
+            "CHECK COMPATIBILITY", 0xFF252020.toInt(),
+            action = { showRestrictionNotice() }
+        )
+        addStepCard(
+            right, "3", "INSTALL MODIFIED APK",
+            "Install a prepared modified APK when one has genuinely been created. This version does not fabricate one.",
+            "INSTALL MODIFIED APK", 0xFF292929.toInt(),
+            action = { installModifiedApk() }
+        )
+        addText(right, "Importing a DLL/SO only stores it. A compatible game loader is required before a mod can run. This app does not universally bypass protections.",
+            12f, 0xFF9E9E9E.toInt())
     }
 
-    private fun validateInputs() {
-        if (targetKey() == null) { render("STEP 1 NOT READY: select an installed fan game or imported APK first."); return }
-        val targetFile = selectedApkPath?.let(::File)
-        if (targetFile != null) {
-            val info = try { packageManager.getPackageArchiveInfo(targetFile.absolutePath, 0) } catch (_: Exception) { null }
-            if (!targetFile.exists() || info == null) { render("STEP 1 FAILED: Android could not read this APK."); return }
+    private fun currentTargetName(): String? {
+        selectedPackage?.let { pkg ->
+            return getLaunchableApps().firstOrNull { it.packageName == pkg }?.label ?: pkg
         }
-        val mods = targetMods()
-        if (mods.isEmpty()) { render("STEP 1 NOT READY: import a .DLL or .SO file into the selected target profile."); return }
-        val invalid = mods.firstOrNull { file ->
+        selectedApkPath?.let { return File(it).name }
+        return null
+    }
+
+    private fun selectInstalledGame(app: LaunchableApp) {
+        val updated = fanGames()
+        updated.add(app.packageName)
+        saveFanGames(updated)
+        selectedPackage = app.packageName
+        selectedApkPath = null
+        prefs.edit().putString("selected_package", app.packageName).remove("selected_apk_target").apply()
+        render("Selected " + app.label + ". Import a compatible mod file in Step 1.")
+    }
+
+    private fun addStepCard(
+        parent: LinearLayout,
+        number: String,
+        title: String,
+        detail: String,
+        primaryLabel: String,
+        background: Int,
+        action: () -> Unit,
+        extraButton: String? = null,
+        extraAction: (() -> Unit)? = null
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(13), dp(16), dp(14))
+            setBackgroundColor(background)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+        addText(card, "STEP " + number, 13f, 0xFFFF7777.toInt(), true)
+        addText(card, title, 22f, 0xFFFFFFFF.toInt(), true)
+        addText(card, detail, 14f, 0xFFD0D0D0.toInt())
+        if (extraButton != null && extraAction != null) addButton(card, extraButton, 0xFF522020.toInt(), extraAction)
+        addButton(card, primaryLabel, 0xFF9E2020.toInt(), action)
+        parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(9); bottomMargin = dp(2)
+        })
+    }
+
+    private fun validatePatchInputs() {
+        if (activeTargetKey() == null) {
+            AlertDialog.Builder(this)
+                .setTitle("Choose a game first")
+                .setMessage("Select an installed game on the left, or tap IMPORT GAME APK. Then run validation again.")
+                .setPositiveButton("IMPORT APK") { _, _ -> openPicker(PickerMode.APK) }
+                .setNegativeButton("OK", null)
+                .show()
+            return
+        }
+
+        val apkFile = selectedApkPath?.let(::File)
+        if (apkFile != null) {
+            val info = try { packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0) } catch (_: Exception) { null }
+            if (!apkFile.isFile || info == null) {
+                render("The selected APK cannot be read. Import a valid, complete APK and select it again.")
+                return
+            }
+        } else {
             try {
-                file.inputStream().use { stream ->
-                    val b = ByteArray(4); val n = stream.read(b)
-                    when (file.extension.lowercase(Locale.ROOT)) {
-                        "dll" -> n < 2 || b[0] != 'M'.code.toByte() || b[1] != 'Z'.code.toByte()
-                        "so" -> n < 4 || !b.contentEquals(byteArrayOf(0x7f.toByte(), 0x45, 0x4c, 0x46))
-                        else -> true
-                    }
-                }
-            } catch (_: Exception) { true }
+                packageManager.getApplicationInfo(selectedPackage!!, 0)
+            } catch (_: Exception) {
+                render("The selected game is no longer installed. Scan the library and select it again.")
+                return
+            }
         }
-        if (invalid != null) { render("STEP 1 FAILED: ${invalid.name} has an unexpected file signature."); return }
-        render("STEP 1 INPUT CHECK PASSED: target and ${mods.size} mod file(s) are readable. No APK was modified; mods remain stored, not loaded.")
+
+        val mods = targetMods()
+        if (mods.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Add a mod file first")
+                .setMessage("No .DLL or .SO is stored for this target yet. Choose IMPORT MOD, then run validation again.")
+                .setPositiveButton("IMPORT MOD") { _, _ -> openPicker(PickerMode.MOD) }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
+        val errors = mods.mapNotNull { mod ->
+            try {
+                mod.inputStream().use { input ->
+                    val header = ByteArray(4)
+                    val count = input.read(header)
+                    val valid = when (mod.extension.lowercase(Locale.ROOT)) {
+                        "dll" -> count >= 2 && header[0] == 0x4D.toByte() && header[1] == 0x5A.toByte()
+                        "so" -> count >= 4 && header.contentEquals(byteArrayOf(0x7F.toByte(), 0x45, 0x4C, 0x46))
+                        else -> false
+                    }
+                    if (valid) null else mod.name + " has an unexpected file signature."
+                }
+            } catch (_: Exception) {
+                "Could not read " + mod.name + "."
+            }
+        }
+
+        if (errors.isNotEmpty()) {
+            render("Input check failed: " + errors.joinToString(" ") + " Import a correct DLL/SO file and try again.")
+            return
+        }
+        render("INPUTS VALIDATED: target and " + mods.size +
+            " mod file(s) are readable. This only validates files; no APK was patched and the mod is not loaded.")
+    }
+
+    private fun showRestrictionNotice() {
+        AlertDialog.Builder(this)
+            .setTitle("Game-specific patch required")
+            .setMessage("No universal restriction remover is included. This fan game needs a compatible patch adapter/loader before game code can be changed. This step has not modified the APK.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun installModifiedApk() {
+        val prepared = latestPreparedApk()
+        if (prepared != null) {
+            installApk(prepared)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("No modified APK yet")
+            .setMessage("Step 1 can validate your inputs, but this version does not contain a game-specific patch adapter to generate a modified APK. Nothing will be installed until a real output APK exists.")
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun getLaunchableApps(): List<LaunchableApp> = try {
@@ -201,131 +333,203 @@ class MainActivity : Activity() {
         packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL).mapNotNull { resolve ->
             val pkg = resolve.activityInfo?.packageName ?: return@mapNotNull null
             if (pkg == packageName) return@mapNotNull null
-            val label = try { resolve.loadLabel(packageManager)?.toString()?.takeIf { it.isNotBlank() } ?: pkg } catch (_: Exception) { pkg }
+            val label = try { resolve.loadLabel(packageManager)?.toString()?.takeIf { it.isNotBlank() } ?: pkg }
+                catch (_: Exception) { pkg }
             LaunchableApp(label, pkg)
         }.distinctBy { it.packageName }
     } catch (_: Exception) { emptyList() }
 
-    private fun showApks(parent: LinearLayout) {
-        val files = File(filesDir, "apks").listFiles()?.filter { it.isFile && it.extension.equals("apk", true) }?.sortedByDescending { it.lastModified() }.orEmpty()
-        if (files.isEmpty()) { text(parent, "No APKs imported yet.", 12f, 0xFF9E9E9E.toInt()); return }
+    private fun renderApks(parent: LinearLayout) {
+        val folder = File(filesDir, "apks")
+        val files = folder.listFiles()?.filter { it.isFile && it.extension.equals("apk", true) }
+            ?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (files.isEmpty()) {
+            addText(parent, "No APKs imported yet.", 12f, 0xFF9E9E9E.toInt())
+            return
+        }
         files.forEach { file ->
-            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(5), 0, dp(5)) }
-            text(card, file.name, 13f, 0xFFEAEAEA.toInt(), true)
-            text(card, bytes(file.length()), 10f, 0xFF9E9E9E.toInt())
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(button("USE AS TARGET", 0xFF7F1717.toInt()) {
+            val selected = selectedApkPath == file.absolutePath
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setBackgroundColor(if (selected) 0xFF3A1717.toInt() else 0xFF1A1A1A.toInt())
+            }
+            addText(card, file.name, 13f, 0xFFFFFFFF.toInt(), true)
+            addText(card, formatBytes(file.length()), 11f, 0xFFAAAAAA.toInt())
+            addButton(card, if (selected) "SELECTED APK ✓" else "USE THIS APK", 0xFF7F1717.toInt()) {
                 val info = try { packageManager.getPackageArchiveInfo(file.absolutePath, 0) } catch (_: Exception) { null }
-                if (info == null) render("Android cannot read this APK; it may be incomplete.")
+                if (info == null) render("Android could not read this APK. It may be incomplete.")
                 else {
-                    selectedPackage = null; selectedApkPath = file.absolutePath
+                    selectedPackage = null
+                    selectedApkPath = file.absolutePath
                     prefs.edit().remove("selected_package").putString("selected_apk_target", file.absolutePath).apply()
-                    render("Selected ${file.name} as target.")
+                    render("Selected " + file.name + " as the active APK target.")
                 }
-            }, weightParams())
-            row.addView(button("INSTALL ORIGINAL") { installApk(file) }, weightParams())
-            row.addView(button("DELETE") { file.delete(); render("Deleted ${file.name}.") }, weightParams())
-            card.addView(row); parent.addView(card)
+            }
+            addButton(card, "INSTALL ORIGINAL APK", 0xFF303030.toInt()) { installApk(file) }
+            parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
     }
 
-    private fun pick(mode: PickerMode) {
-        if (mode == PickerMode.MOD && targetKey() == null) { render("Select a fan-game target before importing a mod."); return }
+    private fun openPicker(mode: PickerMode) {
+        if (mode == PickerMode.MOD && activeTargetKey() == null) {
+            AlertDialog.Builder(this)
+                .setTitle("Choose a target first")
+                .setMessage("Select a game or import an APK before adding a mod file.")
+                .setPositiveButton("IMPORT APK") { _, _ -> openPicker(PickerMode.APK) }
+                .setNegativeButton("OK", null)
+                .show()
+            return
+        }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = if (mode == PickerMode.APK) "application/vnd.android.package-archive" else "*/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivityForResult(intent, if (mode == PickerMode.APK) REQUEST_APK else REQUEST_MOD)
+        try {
+            startActivityForResult(intent, if (mode == PickerMode.APK) REQUEST_APK else REQUEST_MOD)
+        } catch (e: Exception) {
+            render("Could not open the file picker: " + (e.message ?: "unknown error"))
+        }
     }
 
-    @Deprecated("Platform result API used to keep dependencies minimal")
+    @Deprecated("Activity result API retained to keep this project lightweight")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_INSTALL_SOURCE) {
+            render("Return here and tap INSTALL again if Android's install permission was enabled.")
+            return
+        }
         if (requestCode != REQUEST_APK && requestCode != REQUEST_MOD) return
         val uri = data?.data
-        if (resultCode != RESULT_OK || uri == null) { render("Import cancelled."); return }
-        val mode = if (requestCode == REQUEST_APK) PickerMode.APK else PickerMode.MOD
-        val name = displayName(uri) ?: "import_${System.currentTimeMillis()}"
-        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (mode == PickerMode.APK && extension != "apk") { render("Choose an .apk file."); return }
-        if (mode == PickerMode.MOD && extension !in setOf("dll", "so")) { render("Choose a .dll or .so mod file."); return }
-        val folder = if (mode == PickerMode.APK) File(filesDir, "apks") else {
-            val key = targetKey() ?: run { render("Select a target first."); return }
-            File(File(File(filesDir, "targets"), key), "mods")
+        if (resultCode != RESULT_OK || uri == null) {
+            render("Import cancelled.")
+            return
         }
-        if (!folder.exists() && !folder.mkdirs()) { render("Could not create private storage."); return }
-        val safe = name.replace(Regex("[^A-Za-z0-9._() -]"), "_").take(180)
-        val dest = File(folder, "${System.currentTimeMillis()}_$safe")
+        importUri(uri, if (requestCode == REQUEST_APK) PickerMode.APK else PickerMode.MOD)
+    }
+
+    private fun importUri(uri: Uri, mode: PickerMode) {
+        val displayName = queryDisplayName(uri) ?: ("import_" + System.currentTimeMillis())
+        val extension = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (mode == PickerMode.APK && extension != "apk") {
+            render("Choose a file ending in .apk.")
+            return
+        }
+        if (mode == PickerMode.MOD && extension !in setOf("dll", "so")) {
+            render("Choose a .DLL or .SO file.")
+            return
+        }
+        val destinationDir = if (mode == PickerMode.APK) File(filesDir, "apks") else targetModDirectory()
+        if (destinationDir == null) {
+            render("Select a game or APK before importing a mod.")
+            return
+        }
+        if (!destinationDir.exists() && !destinationDir.mkdirs()) {
+            render("Could not create private file storage.")
+            return
+        }
+        val safeName = displayName.replace(Regex("[^A-Za-z0-9._() -]"), "_").take(180)
+        val destination = File(destinationDir, System.currentTimeMillis().toString() + "_" + safeName)
         try {
             contentResolver.openInputStream(uri).use { input ->
                 if (input == null) throw IllegalStateException("Could not read selected file")
-                FileOutputStream(dest).use { out -> input.copyTo(out, 1024 * 1024) }
+                FileOutputStream(destination).use { output -> input.copyTo(output, 1024 * 1024) }
             }
-            render(if (mode == PickerMode.APK) "Imported ${dest.name}; choose USE AS TARGET or install the original." else "Stored ${dest.name}. Not active without a compatible game loader.")
-        } catch (e: Exception) { dest.delete(); render("Import failed: ${e.message ?: "file error"}") }
+            if (mode == PickerMode.APK) {
+                val info = try { packageManager.getPackageArchiveInfo(destination.absolutePath, 0) } catch (_: Exception) { null }
+                if (info == null) {
+                    destination.delete()
+                    render("That file was not recognized as a valid APK. Choose a complete fan-game APK.")
+                    return
+                }
+                // An imported APK immediately becomes the active target—no extra step required.
+                selectedPackage = null
+                selectedApkPath = destination.absolutePath
+                prefs.edit().remove("selected_package").putString("selected_apk_target", destination.absolutePath).apply()
+                render("APK imported and selected: " + destination.name + ". Step 1 is ready for a mod file.")
+            } else {
+                render("Imported " + destination.name + ". Stored for this target; not active without a compatible loader.")
+            }
+        } catch (e: Exception) {
+            destination.delete()
+            render("Import failed: " + (e.message ?: "file or storage error"))
+        }
     }
 
-    private fun displayName(uri: Uri): String? = try {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    private fun queryDisplayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
     } catch (_: Exception) { null }
 
     private fun installApk(file: File) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            startActivityForResult(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")), REQUEST_INSTALL_SOURCE)
+            try {
+                startActivityForResult(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)),
+                    REQUEST_INSTALL_SOURCE
+                )
+            } catch (_: Exception) {
+                render("Android's install permission screen could not be opened.")
+            }
             return
         }
         try {
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-            startActivity(Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, "application/vnd.android.package-archive"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) })
-        } catch (e: Exception) { render("Could not open Android's installer: ${e.message ?: "unknown error"}") }
+            val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", file)
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (e: Exception) {
+            render("Could not open Android's installer: " + (e.message ?: "unknown error"))
+        }
     }
 
-    private fun launchGame(pkg: String) {
-        val intent = packageManager.getLaunchIntentForPackage(pkg)
-        if (intent == null) render("No launch activity for $pkg.") else startActivity(intent)
+    private fun addSection(parent: LinearLayout, label: String) {
+        val title = textView(label, 17f, 0xFFFF5252.toInt(), true)
+        title.setPadding(0, dp(13), 0, dp(6))
+        parent.addView(title)
     }
 
-    private fun section(parent: LinearLayout, title: String) {
-        val v = textView(title, 16f, 0xFFFF5252.toInt(), true)
-        v.setPadding(0, dp(16), 0, dp(7)); parent.addView(v)
-    }
-
-    private fun text(parent: LinearLayout, value: String, size: Float, color: Int, bold: Boolean = false) {
-        val v = textView(value, size, color, bold); v.setPadding(0, dp(4), 0, dp(4)); parent.addView(v)
+    private fun addText(parent: LinearLayout, value: String, size: Float, color: Int, bold: Boolean = false) {
+        val view = textView(value, size, color, bold)
+        view.setPadding(0, dp(4), 0, dp(4))
+        parent.addView(view)
     }
 
     private fun textView(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
-        text = value; textSize = size; setTextColor(color)
+        text = value
+        textSize = size
+        setTextColor(color)
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
         if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
 
-    private fun fullButton(parent: LinearLayout, label: String, color: Int = 0xFF292929.toInt(), action: () -> Unit) {
-        parent.addView(button(label, color, action), fullButtonParams())
+    private fun addButton(
+        parent: LinearLayout,
+        label: String,
+        background: Int = 0xFF292929.toInt(),
+        action: () -> Unit
+    ) {
+        val view = Button(this).apply {
+            text = label
+            textSize = 13f
+            isAllCaps = false
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(background)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            minHeight = dp(48)
+            setOnClickListener { action() }
+        }
+        parent.addView(view, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(5) })
     }
 
-    private fun fullButtonParams() = LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun step(parent: LinearLayout, title: String, detail: String, action: () -> Unit) {
-        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(11), dp(9), dp(11), dp(9)); setBackgroundColor(0xFF171717.toInt()) }
-        text(card, title, 15f, 0xFFFF5252.toInt(), true)
-        text(card, detail, 12f, 0xFFBDBDBD.toInt())
-        fullButton(card, if (title.contains("STEP 1")) "VALIDATE PATCH INPUTS" else title.substringAfter("•").trim() + " — CHECK", 0xFF7F1717.toInt(), action)
-        parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-    }
-
-    private fun button(label: String, color: Int = 0xFF292929.toInt(), action: () -> Unit) = Button(this).apply {
-        text = label; textSize = 10.5f; isAllCaps = false; setTextColor(0xFFFFFFFF.toInt())
-        setBackgroundColor(color); setPadding(dp(4), dp(4), dp(4), dp(4)); minHeight = dp(42)
-        setOnClickListener { action() }
-    }
-
-    private fun weightParams() = LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    private fun bytes(n: Long): String {
-        if (n < 1024) return "$n B"
-        val kb = n / 1024.0
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024) return bytes.toString() + " B"
+        val kb = bytes / 1024.0
         if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
         val mb = kb / 1024.0
         if (mb < 1024) return String.format(Locale.US, "%.1f MB", mb)
