@@ -10,8 +10,11 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -24,6 +27,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("fanforge_settings", MODE_PRIVATE) }
     private var selectedPackage: String? = null
     private var selectedApkPath: String? = null
+    private var librarySearchQuery: String = ""
 
     private enum class PickerMode { APK, MOD }
     private data class LaunchableApp(val label: String, val packageName: String)
@@ -74,13 +78,13 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xFF080808.toInt())
+            setBackgroundColor(0xFF171A1F.toInt())
         }
         setContentView(root)
 
         val leftScroll = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(0xFF101010.toInt())
+            setBackgroundColor(0xFF1E2329.toInt())
         }
         val left = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -91,7 +95,7 @@ class MainActivity : Activity() {
 
         val rightScroll = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(0xFF080808.toInt())
+            setBackgroundColor(0xFF171A1F.toInt())
         }
         val right = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -101,13 +105,13 @@ class MainActivity : Activity() {
         root.addView(rightScroll, LinearLayout.LayoutParams(0, -1, 0.61f))
 
         // LEFT SIDE: library and APK input.
-        addText(left, "FANFORGE", 25f, 0xFFFF3434.toInt(), true)
+        addText(left, "FANFORGE", 25f, 0xFFB5C2CF.toInt(), true)
         addText(left, "YOUR GAMES", 21f, 0xFFFFFFFF.toInt(), true)
         addText(left, "Choose an installed game or import a fan-game APK.", 13f, 0xFFBDBDBD.toInt())
-        addButton(left, "↻  SCAN LIBRARY", 0xFF292929.toInt()) {
+        addButton(left, "↻  SCAN LIBRARY", 0xFF303741.toInt()) {
             render("Library refreshed. Choose a game on the left or import an APK.")
         }
-        addButton(left, "+  IMPORT GAME APK", 0xFFB71C1C.toInt()) {
+        addButton(left, "+  IMPORT GAME APK", 0xFF52677C.toInt()) {
             openPicker(PickerMode.APK)
         }
 
@@ -115,32 +119,35 @@ class MainActivity : Activity() {
         renderApks(left)
 
         addSection(left, "INSTALLED LIBRARY")
-        addText(left, "Tap SELECT on a game to make its profile active.", 12f, 0xFF9E9E9E.toInt())
+        addText(left, "Search by game name, such as Gorilla Tag.", 12f, 0xFFB6C0CA.toInt())
+
+        val marked = fanGames()
         val apps = getLaunchableApps().sortedWith(
             compareByDescending<LaunchableApp> { marked.contains(it.packageName) }
                 .thenBy { it.label.lowercase(Locale.ROOT) }
         )
-        if (apps.isEmpty()) addText(left, "No launchable apps found.", 14f, 0xFFBDBDBD.toInt())
-        apps.forEach { app ->
-            val isSelected = selectedPackage == app.packageName
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setBackgroundColor(if (isSelected) 0xFF3A1717.toInt() else 0xFF1A1A1A.toInt())
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { selectInstalledGame(app) }
-            }
-            addText(card, app.label, 15f, 0xFFFFFFFF.toInt(), true)
-            addText(card, app.packageName, 10f, 0xFF9E9E9E.toInt())
-            addText(card, if (isSelected) "SELECTED GAME" else if (marked.contains(app.packageName)) "FAN-GAME PROFILE" else "INSTALLED APP",
-                10f, if (isSelected) 0xFFFF7777.toInt() else 0xFFBDBDBD.toInt(), true)
-            addButton(card, if (isSelected) "SELECTED ✓" else "SELECT GAME",
-                if (isSelected) 0xFF7F1717.toInt() else 0xFF303030.toInt()) {
-                selectInstalledGame(app)
-            }
-            left.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        val appList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val searchBox = EditText(this).apply {
+            hint = "Search games…"
+            setSingleLine(true)
+            textSize = 16f
+            setTextColor(0xFFE4E8ED.toInt())
+            setHintTextColor(0xFF9AA6B2.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundColor(0xFF303741.toInt())
+            setText(librarySearchQuery)
         }
+        left.addView(searchBox, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(6); bottomMargin = dp(6) })
+        left.addView(appList, LinearLayout.LayoutParams(-1, -2))
+        renderAppCards(appList, apps, librarySearchQuery)
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                librarySearchQuery = s?.toString().orEmpty()
+                renderAppCards(appList, apps, librarySearchQuery)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
 
         // RIGHT SIDE: selected target plus three large clickable step boxes.
         addText(right, "PATCH WORKFLOW", 25f, 0xFFFFFFFF.toInt(), true)
@@ -149,26 +156,31 @@ class MainActivity : Activity() {
             val noticeCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(8), dp(12), dp(8))
-                setBackgroundColor(0xFF321818.toInt())
+                setBackgroundColor(0xFF2B333C.toInt())
             }
-            addText(noticeCard, notice, 13f, 0xFFFFB7B7.toInt(), true)
+            addText(noticeCard, notice, 13f, 0xFFD3DCE5.toInt(), true)
             right.addView(noticeCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
 
         val targetCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            setBackgroundColor(0xFF202020.toInt())
+            setBackgroundColor(0xFF29313A.toInt())
         }
-        addText(targetCard, "SELECTED TARGET", 13f, 0xFFFF5252.toInt(), true)
+        addText(targetCard, "SELECTED TARGET", 13f, 0xFFB5C2CF.toInt(), true)
         addText(targetCard, currentTargetName() ?: "No game or APK selected", 19f, 0xFFFFFFFF.toInt(), true)
         addText(targetCard, when {
             selectedPackage != null -> selectedPackage!!
             selectedApkPath != null -> "Imported APK: " + File(selectedApkPath!!).name
             else -> "Select a game on the left or press IMPORT GAME APK."
         }, 12f, 0xFFBDBDBD.toInt())
-        if (activeTargetKey() != null) addText(targetCard, targetMods().size.toString() + " mod file(s) stored for this target",
-            12f, 0xFFAAAAAA.toInt())
+        if (activeTargetKey() != null) {
+            val storedMods = targetMods()
+            addText(targetCard, storedMods.size.toString() + " mod file(s) for this target", 12f, 0xFFB6C0CA.toInt())
+            storedMods.forEach { mod ->
+                addText(targetCard, "UPLOADED ✓  " + mod.name, 12f, 0xFF9BC4AE.toInt(), true)
+            }
+        }
         right.addView(targetCard, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(10); bottomMargin = dp(10)
         })
@@ -176,7 +188,7 @@ class MainActivity : Activity() {
         addStepCard(
             right, "1", "PATCH",
             "Choose a target and add your .DLL or .SO file. This step checks the files and explains what is missing.",
-            "PATCH / VALIDATE INPUTS", 0xFF3A1515.toInt(),
+            "PATCH / VALIDATE INPUTS", 0xFF2B333C.toInt(),
             action = { validatePatchInputs() },
             extraButton = "IMPORT DLL / SO",
             extraAction = { openPicker(PickerMode.MOD) }
@@ -184,17 +196,55 @@ class MainActivity : Activity() {
         addStepCard(
             right, "2", "REMOVE RESTRICTIONS",
             "Click to check compatibility status. Real patching requires support for this exact fan game.",
-            "CHECK COMPATIBILITY", 0xFF252020.toInt(),
+            "CHECK COMPATIBILITY", 0xFF252C34.toInt(),
             action = { showRestrictionNotice() }
         )
         addStepCard(
             right, "3", "INSTALL MODIFIED APK",
             "Install a prepared modified APK when one has genuinely been created. This version does not fabricate one.",
-            "INSTALL MODIFIED APK", 0xFF292929.toInt(),
+            "INSTALL MODIFIED APK", 0xFF303741.toInt(),
             action = { installModifiedApk() }
         )
-        addText(right, "Importing a DLL/SO only stores it. A compatible game loader is required before a mod can run. This app does not universally bypass protections.",
-            12f, 0xFF9E9E9E.toInt())
+        addText(right, "Files marked UPLOADED are stored in this target profile. They are not running mods yet: the exact fan game needs a compatible loader and patch adapter.",
+            12f, 0xFFB6C0CA.toInt())
+    }
+
+
+    private fun renderAppCards(container: LinearLayout, apps: List<LaunchableApp>, query: String) {
+        container.removeAllViews()
+        val filtered = apps.filter {
+            query.isBlank() ||
+                it.label.contains(query.trim(), ignoreCase = true) ||
+                it.packageName.contains(query.trim(), ignoreCase = true)
+        }
+        if (filtered.isEmpty()) {
+            val message = if (query.isBlank()) "No launchable apps found."
+                else "No installed games match '" + query + "'. Try another search."
+            addText(container, message, 14f, 0xFFB6C0CA.toInt())
+            return
+        }
+        val marked = fanGames()
+        filtered.forEach { app ->
+            val isSelected = selectedPackage == app.packageName
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setBackgroundColor(if (isSelected) 0xFF35424F.toInt() else 0xFF252C34.toInt())
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { selectInstalledGame(app) }
+            }
+            addText(card, app.label, 15f, 0xFFF0F2F5.toInt(), true)
+            addText(card, app.packageName, 10f, 0xFFB6C0CA.toInt())
+            val label = if (isSelected) "SELECTED GAME"
+                else if (marked.contains(app.packageName)) "FAN-GAME PROFILE" else "INSTALLED APP"
+            addText(card, label, 10f, 0xFFD0D7DF.toInt(), true)
+            val color = if (isSelected) 0xFF52677C.toInt() else 0xFF3B4652.toInt()
+            addButton(card, if (isSelected) "SELECTED ✓" else "SELECT GAME", color) {
+                selectInstalledGame(app)
+            }
+            container.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        }
     }
 
     private fun currentTargetName(): String? {
@@ -234,11 +284,11 @@ class MainActivity : Activity() {
             isFocusable = true
             setOnClickListener { action() }
         }
-        addText(card, "STEP " + number, 13f, 0xFFFF7777.toInt(), true)
+        addText(card, "STEP " + number, 13f, 0xFFD3DCE5.toInt(), true)
         addText(card, title, 22f, 0xFFFFFFFF.toInt(), true)
-        addText(card, detail, 14f, 0xFFD0D0D0.toInt())
-        if (extraButton != null && extraAction != null) addButton(card, extraButton, 0xFF522020.toInt(), extraAction)
-        addButton(card, primaryLabel, 0xFF9E2020.toInt(), action)
+        addText(card, detail, 14f, 0xFFD8DEE5.toInt())
+        if (extraButton != null && extraAction != null) addButton(card, extraButton, 0xFF39434E.toInt(), extraAction)
+        addButton(card, primaryLabel, 0xFF52677C.toInt(), action)
         parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(9); bottomMargin = dp(2)
         })
@@ -303,8 +353,11 @@ class MainActivity : Activity() {
             render("Input check failed: " + errors.joinToString(" ") + " Import a correct DLL/SO file and try again.")
             return
         }
-        render("INPUTS VALIDATED: target and " + mods.size +
-            " mod file(s) are readable. This only validates files; no APK was patched and the mod is not loaded.")
+        if (selectedApkPath == null) {
+            render("UPLOAD CHECK PASSED: " + mods.size + " mod file(s) are readable. This target is installed, but its APK has not been imported. Import the matching fan-game APK to prepare an APK patch.")
+        } else {
+            render("UPLOAD CHECK PASSED: " + mods.size + " mod file(s) are readable. PATCH NOT COMPLETED: this build needs a compatible loader/patch adapter for this exact fan game before it can produce a working modified APK.")
+        }
     }
 
     private fun showRestrictionNotice() {
@@ -344,7 +397,7 @@ class MainActivity : Activity() {
         val files = folder.listFiles()?.filter { it.isFile && it.extension.equals("apk", true) }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         if (files.isEmpty()) {
-            addText(parent, "No APKs imported yet.", 12f, 0xFF9E9E9E.toInt())
+            addText(parent, "No APKs imported yet.", 12f, 0xFFB6C0CA.toInt())
             return
         }
         files.forEach { file ->
@@ -352,11 +405,11 @@ class MainActivity : Activity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(10), dp(8), dp(10), dp(8))
-                setBackgroundColor(if (selected) 0xFF3A1717.toInt() else 0xFF1A1A1A.toInt())
+                setBackgroundColor(if (selected) 0xFF35424F.toInt() else 0xFF252C34.toInt())
             }
             addText(card, file.name, 13f, 0xFFFFFFFF.toInt(), true)
-            addText(card, formatBytes(file.length()), 11f, 0xFFAAAAAA.toInt())
-            addButton(card, if (selected) "SELECTED APK ✓" else "USE THIS APK", 0xFF7F1717.toInt()) {
+            addText(card, formatBytes(file.length()), 11f, 0xFFB6C0CA.toInt())
+            addButton(card, if (selected) "SELECTED APK ✓" else "USE THIS APK", 0xFF3B4A59.toInt()) {
                 val info = try { packageManager.getPackageArchiveInfo(file.absolutePath, 0) } catch (_: Exception) { null }
                 if (info == null) render("Android could not read this APK. It may be incomplete.")
                 else {
@@ -366,7 +419,7 @@ class MainActivity : Activity() {
                     render("Selected " + file.name + " as the active APK target.")
                 }
             }
-            addButton(card, "INSTALL ORIGINAL APK", 0xFF303030.toInt()) { installApk(file) }
+            addButton(card, "INSTALL ORIGINAL APK", 0xFF3B4652.toInt()) { installApk(file) }
             parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
     }
@@ -449,7 +502,7 @@ class MainActivity : Activity() {
                 prefs.edit().remove("selected_package").putString("selected_apk_target", destination.absolutePath).apply()
                 render("APK imported and selected: " + destination.name + ". Step 1 is ready for a mod file.")
             } else {
-                render("Imported " + destination.name + ". Stored for this target; not active without a compatible loader.")
+                render("UPLOADED ✓  " + destination.name + " — file copied into this game's profile. It is stored, not active; a compatible loader is required before the game can run it.")
             }
         } catch (e: Exception) {
             destination.delete()
@@ -487,7 +540,7 @@ class MainActivity : Activity() {
     }
 
     private fun addSection(parent: LinearLayout, label: String) {
-        val title = textView(label, 17f, 0xFFFF5252.toInt(), true)
+        val title = textView(label, 17f, 0xFFB5C2CF.toInt(), true)
         title.setPadding(0, dp(13), 0, dp(6))
         parent.addView(title)
     }
@@ -509,7 +562,7 @@ class MainActivity : Activity() {
     private fun addButton(
         parent: LinearLayout,
         label: String,
-        background: Int = 0xFF292929.toInt(),
+        background: Int = 0xFF303741.toInt(),
         action: () -> Unit
     ) {
         val view = Button(this).apply {
