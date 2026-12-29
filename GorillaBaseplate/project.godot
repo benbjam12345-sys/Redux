@@ -1,0 +1,23 @@
+config_version=5
+
+[application]
+config/name="Gorilla Baseplate Movement"
+run/main_scene="res://Main.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+config/description="A tiny standalone Quest VR movement prototype with a flat baseplate."
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/handheld/orientation=1
+
+[physics]
+3d/default_gravity=9.8
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.055, 0.075, 0.09, 1)
+
+[xr]
+openxr/enabled=true

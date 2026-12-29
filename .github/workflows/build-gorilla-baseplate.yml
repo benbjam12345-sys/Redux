@@ -1,0 +1,80 @@
+name: Build Gorilla Baseplate Quest APK
+
+on:
+  push:
+    branches:
+      - quest-baseplate
+    paths:
+      - "GorillaBaseplate/**"
+      - ".github/workflows/build-gorilla-baseplate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build tools
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Download Godot editor and export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_VERSION="4.6.3"
+          RELEASE_URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          mkdir -p "$RUNNER_TEMP/godot" "$RUNNER_TEMP/godot-templates"
+          curl -fL --retry 3 --retry-delay 2 "$RELEASE_URL/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot/editor.zip"
+          curl -fL --retry 3 --retry-delay 2 "$RELEASE_URL/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o "$RUNNER_TEMP/godot/templates.tpz"
+          unzip -q "$RUNNER_TEMP/godot/editor.zip" -d "$RUNNER_TEMP/godot/editor"
+          unzip -q "$RUNNER_TEMP/godot/templates.tpz" -d "$RUNNER_TEMP/godot-templates"
+          chmod +x "$RUNNER_TEMP/godot/editor/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          cp -a "$RUNNER_TEMP/godot-templates/templates/." "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot/editor/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Prepare debug signing key
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          fi
+
+      - name: Import project and export APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd GorillaBaseplate
+          mkdir -p build
+          "$GODOT_BIN" --headless --editor --path . --quit
+          "$GODOT_BIN" --headless --path . --export-debug "Quest" build/GorillaBaseplateMovement.apk
+          test -s build/GorillaBaseplateMovement.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging build/GorillaBaseplateMovement.apk | head -n 12
+          sha256sum build/GorillaBaseplateMovement.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GorillaBaseplateMovement-apk
+          path: GorillaBaseplate/build/GorillaBaseplateMovement.apk
+          if-no-files-found: error
+          retention-days: 14
