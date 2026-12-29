@@ -26,8 +26,8 @@ def replace_once(rel, old, new, label):
 
 # Preserve the uploaded Questloader package name and move the version code forward.
 replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader.fixedmods"', "Questloader application ID")
-replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 19", "Questloader version code")
-replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.2"', "Questloader version name")
+replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 20", "Questloader version code")
+replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.3"', "Questloader version name")
 replace_once("app/build.gradle.kts", 'applicationIdSuffix = ".dev"', 'applicationIdSuffix = ""', "keep Questloader package ID")
 replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader Mod Loader</string>', "Questloader launcher label")
 
@@ -329,8 +329,8 @@ public final class ModLibraryStore {
     }
 
     private static final String[] BUNDLED_MENU_FILENAMES = new String[] {
-            "libiireborn.so", "libmangomodmenu.so", "libsakuraa.so", "libutilla.so",
-            "libVyxClient.so", "libFlowClient.so", "libdumbass.so"
+            "libforevercosmetx.so", "libgorillacraft.so", "libiireborn.so",
+            "libmangomodmenu.so", "libsakuraa.so", "libutilla.so", "libjarvis.so"
     };
 
     /** Select one bundled menu at a time, preventing multiple menu hooks from competing in-game. */
@@ -673,7 +673,7 @@ internal fun NativeModManagerDialog(appId: Int, onDismiss: () -> Unit) {
                 }
                 files = withContext(Dispatchers.IO) { ModLibraryStore.list(context, appId) }
                 status = result.fold(
-                    { file -> "Imported " + file.name + ". Choose Patch Again to add it to the game." },
+                    { file -> "Inserted " + file.name + ". Tap Done, then select it in the Install list." },
                     { error -> "Import failed: " + (error.message ?: "unknown error") },
                 )
                 busy = false
@@ -683,16 +683,16 @@ internal fun NativeModManagerDialog(appId: Int, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Native mod libraries") },
+        title = { Text("Insert .so files") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Import a 64-bit ARM .so for Quest. Maximum size: 1 GiB per file. Files are streamed to storage; they are not loaded into memory all at once.")
-                Text("Imported libraries are added to the patched game and loaded when it starts. After importing, return to the game page and choose Patch Again.")
+                Text("Insert a 64-bit ARM .so for Quest. Maximum size: 1 GiB per file. Large files are streamed to storage.")
+                Text("After inserting a file, tap Done, return to Install, and choose that filename from the menu list. It will be included in the next patched install.")
                 Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    if (busy) CircularProgressIndicator() else Text("+ Import .so")
+                    if (busy) CircularProgressIndicator() else Text("Insert .so")
                 }
                 status?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 if (files.isEmpty()) {
@@ -706,6 +706,13 @@ internal fun NativeModManagerDialog(appId: Int, onDismiss: () -> Unit) {
                         ) {
                             Text(
                                 when (file.name) {
+                                    "libforevercosmetx.so" -> "ForeverCosmetx (" + file.name + ")"
+                                    "libgorillacraft.so" -> "GorillaCraft (" + file.name + ")"
+                                    "libiireborn.so" -> "II Reborn (" + file.name + ")"
+                                    "libmangomodmenu.so" -> "Mangos Menu (" + file.name + ")"
+                                    "libsakuraa.so" -> "Sakuraas (" + file.name + ")"
+                                    "libutilla.so" -> "Utilla (" + file.name + ")"
+                                    "libjarvis.so" -> "Jarvis (" + file.name + ")"
                                     "libdumbass.so" -> "Mercury Menu (" + file.name + ")"
                                     "libFlowClient.so" -> "Flow Client (" + file.name + ")"
                                     "libVyxClient.so" -> "Vyx Client (" + file.name + ")"
@@ -760,13 +767,13 @@ replace_once(
     }
     if (showingModSelection && pendingModInstall != null) {
         val choices = listOf(
+            Triple("ForeverCosmetx", "modmenu/arm64-v8a/libforevercosmetx.so", "libforevercosmetx.so"),
+            Triple("GorillaCraft", "modmenu/arm64-v8a/libgorillacraft.so", "libgorillacraft.so"),
             Triple("II Reborn", "modmenu/arm64-v8a/libiireborn.so", "libiireborn.so"),
-            Triple("Mango", "modmenu/arm64-v8a/libmangomodmenu.so", "libmangomodmenu.so"),
+            Triple("Mangos Menu", "modmenu/arm64-v8a/libmangomodmenu.so", "libmangomodmenu.so"),
             Triple("Sakuraas", "modmenu/arm64-v8a/libsakuraa.so", "libsakuraa.so"),
             Triple("Utilla", "modmenu/arm64-v8a/libutilla.so", "libutilla.so"),
-            Triple("Vyx Client", "modmenu/custom/arm64-v8a/libVyxClient.so", "libVyxClient.so"),
-            Triple("Flow Client", "modmenu/custom/arm64-v8a/libFlowClient.so", "libFlowClient.so"),
-            Triple("Mercury Menu", "modmenu/custom/arm64-v8a/libdumbass.so", "libdumbass.so"),
+            Triple("Jarvis", "modmenu/arm64-v8a/libjarvis.so", "libjarvis.so"),
         )
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
@@ -778,8 +785,13 @@ replace_once(
             },
             title = { Text("Select mod menu / mods") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose one menu. The selected library is added to the game before installation. Import custom .so files below.")
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Choose one menu, or insert a custom .so. After inserting it, close this tab and select the file here.")
                     if (modMenuInstallBusy) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator()
@@ -822,6 +834,13 @@ replace_once(
                         Text("Imported .so files")
                         importedLibraries.forEach { file ->
                             val label = when (file.name) {
+                                "libforevercosmetx.so" -> "ForeverCosmetx"
+                                "libgorillacraft.so" -> "GorillaCraft"
+                                "libiireborn.so" -> "II Reborn"
+                                "libmangomodmenu.so" -> "Mangos Menu"
+                                "libsakuraa.so" -> "Sakuraas"
+                                "libutilla.so" -> "Utilla"
+                                "libjarvis.so" -> "Jarvis"
                                 "libdumbass.so" -> "Mercury Menu"
                                 "libFlowClient.so" -> "Flow Client"
                                 "libVyxClient.so" -> "Vyx Client"
@@ -869,7 +888,7 @@ replace_once(
                         },
                         enabled = !modMenuInstallBusy,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Import .so file") }
+                    ) { Text("Insert .so") }
                 }
             },
             confirmButton = { TextButton(onClick = { if (!modMenuInstallBusy) { showingModSelection = false; pendingModInstall = null; modSelectionStatus = null } }, enabled = !modMenuInstallBusy) { Text("Cancel") } },
