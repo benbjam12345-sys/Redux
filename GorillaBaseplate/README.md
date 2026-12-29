@@ -1,17 +1,13 @@
-# Gorilla Movement Lab — Quest VR game prototype
+# Gorilla Movement Lab — minimal Quest movement test
 
-This is a standalone immersive VR game APK for Meta Quest 3S, not a utility/launcher app. It should boot directly into the 3D practice scene through the OpenXR immersive-headset activity.
+A standalone immersive OpenXR APK for Meta Quest 3S.
 
-## Prototype features
-- A flat practice baseplate with grid lines and marked edges.
-- Tracked controller hands and simple arm visuals.
-- First-pass arm-push locomotion.
-- OpenXR Android loader and immersive HMD launch intent are verified in the build workflow.
+## Current build
+- One large solid white baseplate and a dark empty background.
+- Exactly two visible white dots attached to the tracked left and right controllers.
+- No arms, grid, text, props, menus, cosmetics, or networking.
+- OpenXR Stage reference space so y=0 aligns with the play-area floor; the XR origin is held at floor level.
+- Arm-push movement when a tracked hand is near the floor and swept opposite to the desired travel direction.
+- Left thumbstick smooth walking as a backup while arm-push contact is tuned.
 
-This is still a very early movement prototype: it has no Gorilla Tag assets, online multiplayer, cosmetics, menus, or PlayFab. PlayFab is for online services and is not needed for local movement.
-
-## Build
-The workflow downloads Godot 4.6.3 and Android export templates, installs the Android build template into the project, exports a signed arm64 Android APK, and verifies that the OpenXR loader and immersive-headset manifest metadata are inside the APK. The package is debug-signed and intended for sideload testing. It has not been physically tested on a Quest headset.
-
-## Testing
-The game should launch into VR immediately. Put a controller hand close to the floor and push/sweep it to test the initial arm-push locomotion. The current contact tuning is a first pass and will need headset testing.
+No PlayFab or online service is needed for local movement. The APK still needs in-headset testing to tune the hand contact threshold to the Quest 3S runtime.

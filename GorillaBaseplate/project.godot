@@ -22,3 +22,4 @@ environment/defaults/default_clear_color=Color(0.055, 0.075, 0.09, 1)
 
 [xr]
 openxr/enabled=true
+openxr/reference_space=1
