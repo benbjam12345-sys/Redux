@@ -486,10 +486,13 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun findOfficialGorillaTag(): LaunchableApp? = getLaunchableApps().firstOrNull {
-        it.packageName.equals(OFFICIAL_GORILLA_TAG_PACKAGE, ignoreCase = true) ||
-            (it.label.contains("Gorilla Tag", ignoreCase = true) &&
-                !it.label.contains("Core Tag", ignoreCase = true))
+    private fun findOfficialGorillaTag(): LaunchableApp? {
+        val apps = getLaunchableApps()
+        return apps.firstOrNull { it.packageName.equals(OFFICIAL_GORILLA_TAG_PACKAGE, ignoreCase = true) }
+            ?: apps.firstOrNull {
+                it.label.contains("Gorilla Tag", ignoreCase = true) &&
+                    !it.label.contains("Core Tag", ignoreCase = true)
+            }
     }
 
     private fun stageCurrentModsForTargetSwitch(): Int {
