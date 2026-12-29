@@ -115,9 +115,6 @@ class MainActivity : Activity() {
             openPicker(PickerMode.APK)
         }
 
-        addSection(left, "IMPORTED APKS")
-        renderApks(left)
-
         addSection(left, "INSTALLED LIBRARY")
         addText(left, "Search by game name, such as Gorilla Tag.", 12f, 0xFFB6C0CA.toInt())
 
@@ -147,6 +144,9 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+
+        addSection(left, "IMPORTED APKS")
+        renderApks(left)
 
         // RIGHT SIDE: selected target plus three large clickable step boxes.
         addText(right, "PATCH WORKFLOW", 25f, 0xFFFFFFFF.toInt(), true)
