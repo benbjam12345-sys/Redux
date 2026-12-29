@@ -13,8 +13,8 @@ current = true
 
 [node name="LeftHand" type="XRController3D" parent="XROrigin3D"]
 tracker = &"left_hand"
-pose = &"default"
+pose = &"grip_pose"
 
 [node name="RightHand" type="XRController3D" parent="XROrigin3D"]
 tracker = &"right_hand"
-pose = &"default"
+pose = &"grip_pose"

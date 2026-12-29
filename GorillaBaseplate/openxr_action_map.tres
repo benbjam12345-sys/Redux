@@ -1,0 +1,42 @@
+[gd_resource type="OpenXRActionMap" load_steps=9 format=3]
+
+[sub_resource type="OpenXRAction" id="GripPose"]
+resource_name = "grip_pose"
+localized_name = "Grip pose"
+action_type = 3
+toplevel_paths = PackedStringArray("/user/hand/left", "/user/hand/right")
+
+[sub_resource type="OpenXRAction" id="PrimaryAxis"]
+resource_name = "primary"
+localized_name = "Primary joystick/thumbstick"
+action_type = 2
+toplevel_paths = PackedStringArray("/user/hand/left", "/user/hand/right")
+
+[sub_resource type="OpenXRActionSet" id="QuestActionSet"]
+resource_name = "godot"
+localized_name = "Godot action set"
+actions = [SubResource("GripPose"), SubResource("PrimaryAxis")]
+
+[sub_resource type="OpenXRIPBinding" id="TouchGripBinding"]
+action = SubResource("GripPose")
+paths = PackedStringArray("/user/hand/left/input/grip/pose", "/user/hand/right/input/grip/pose")
+
+[sub_resource type="OpenXRIPBinding" id="TouchPrimaryBinding"]
+action = SubResource("PrimaryAxis")
+paths = PackedStringArray("/user/hand/left/input/thumbstick", "/user/hand/right/input/thumbstick")
+
+[sub_resource type="OpenXRInteractionProfile" id="OculusTouchProfile"]
+interaction_profile_path = "/interaction_profiles/oculus/touch_controller"
+bindings = [SubResource("TouchGripBinding"), SubResource("TouchPrimaryBinding")]
+
+[sub_resource type="OpenXRIPBinding" id="SimpleAimFallback"]
+action = SubResource("GripPose")
+paths = PackedStringArray("/user/hand/left/input/aim/pose", "/user/hand/right/input/aim/pose")
+
+[sub_resource type="OpenXRInteractionProfile" id="SimpleControllerProfile"]
+interaction_profile_path = "/interaction_profiles/khr/simple_controller"
+bindings = [SubResource("SimpleAimFallback")]
+
+[resource]
+action_sets = [SubResource("QuestActionSet")]
+interaction_profiles = [SubResource("OculusTouchProfile"), SubResource("SimpleControllerProfile")]
