@@ -26,8 +26,8 @@ def replace_once(rel, old, new, label):
 
 # Preserve the uploaded Questloader package name and move the version code forward.
 replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader.fixedmods"', "Questloader application ID")
-replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 20", "Questloader version code")
-replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.3"', "Questloader version name")
+replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 21", "Questloader version code")
+replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.4"', "Questloader version name")
 replace_once("app/build.gradle.kts", 'applicationIdSuffix = ".dev"', 'applicationIdSuffix = ""', "keep Questloader package ID")
 replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader Mod Loader</string>', "Questloader launcher label")
 
@@ -119,6 +119,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /** Imports ARM64 shared objects without loading a complete file into memory. */
 public final class ModLibraryStore {
@@ -252,6 +254,108 @@ public final class ModLibraryStore {
         } catch (IOException ignored) {
             return false;
         }
+    }
+
+    /** Insert a single .so or every valid ARM64 .so found inside a ZIP archive. */
+    public static List<File> insertSelection(Context context, int appId, Uri uri) throws IOException {
+        String displayName = null;
+        Cursor cursor = null;
+        try {
+            cursor = context.getContentResolver().query(uri,
+                    new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) displayName = cursor.getString(column);
+            }
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        if (displayName != null && displayName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+            return importArchive(context, appId, uri);
+        }
+        List<File> result = new ArrayList<>();
+        result.add(importLibrary(context, appId, uri));
+        return result;
+    }
+
+    public static List<File> importArchive(Context context, int appId, Uri uri) throws IOException {
+        final long maxArchiveExpandedBytes = MAX_IMPORT_BYTES;
+        File folder = directory(context, appId);
+        List<File> imported = new ArrayList<>();
+        long expanded = 0L;
+        try (InputStream raw = context.getContentResolver().openInputStream(uri)) {
+            if (raw == null) throw new IOException("Could not open the selected ZIP file.");
+            try (ZipInputStream zip = new ZipInputStream(raw)) {
+                ZipEntry entry;
+                byte[] buffer = new byte[BUFFER_BYTES];
+                while ((entry = zip.getNextEntry()) != null) {
+                    if (entry.isDirectory()) {
+                        zip.closeEntry();
+                        continue;
+                    }
+                    String entryPath = entry.getName();
+                    String base = entryPath.substring(Math.max(entryPath.lastIndexOf('/'), entryPath.lastIndexOf('\\')) + 1);
+                    if (!base.toLowerCase(Locale.ROOT).endsWith(".so")) {
+                        zip.closeEntry();
+                        continue;
+                    }
+                    String name = normalizeLibraryName(base);
+                    if (name == null) {
+                        zip.closeEntry();
+                        continue;
+                    }
+                    File temporary = new File(folder, "." + name + ".partial");
+                    File destination = new File(folder, name);
+                    byte[] header = new byte[20];
+                    int headerCount = 0;
+                    long size = 0L;
+                    boolean tooLarge = false;
+                    try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+                        int count;
+                        while ((count = zip.read(buffer)) != -1) {
+                            if (count == 0) continue;
+                            if (size + count > MAX_IMPORT_BYTES || expanded + size + count > maxArchiveExpandedBytes) {
+                                tooLarge = true;
+                                break;
+                            }
+                            if (headerCount < header.length) {
+                                int take = Math.min(count, header.length - headerCount);
+                                System.arraycopy(buffer, 0, header, headerCount, take);
+                                headerCount += take;
+                            }
+                            output.write(buffer, 0, count);
+                            size += count;
+                        }
+                        output.flush();
+                    } finally {
+                        zip.closeEntry();
+                    }
+                    if (tooLarge) {
+                        temporary.delete();
+                        throw new IOException("The ZIP expands past the 1 GiB import limit.");
+                    }
+                    expanded += size;
+                    if (size < header.length || !isArm64Elf(header)) {
+                        temporary.delete();
+                        continue;
+                    }
+                    if (destination.exists() && !destination.delete()) {
+                        temporary.delete();
+                        throw new IOException("Could not replace " + name + " from the ZIP.");
+                    }
+                    if (!temporary.renameTo(destination)) {
+                        temporary.delete();
+                        throw new IOException("Could not finish inserting " + name + ".");
+                    }
+                    imported.add(destination);
+                }
+            }
+        } catch (Throwable failure) {
+            if (failure instanceof IOException) throw (IOException) failure;
+            throw new IOException("Could not read the ZIP archive.", failure);
+        }
+        if (imported.isEmpty()) throw new IOException("The ZIP did not contain any valid 64-bit ARM .so files.");
+        return imported;
     }
 
     public static File importLibrary(Context context, int appId, Uri uri) throws IOException {
@@ -669,12 +773,15 @@ internal fun NativeModManagerDialog(appId: Int, onDismiss: () -> Unit) {
             scope.launch {
                 busy = true
                 val result = withContext(Dispatchers.IO) {
-                    runCatching { ModLibraryStore.importLibrary(context, appId, uri) }
+                    runCatching { ModLibraryStore.insertSelection(context, appId, uri) }
                 }
                 files = withContext(Dispatchers.IO) { ModLibraryStore.list(context, appId) }
                 status = result.fold(
-                    { file -> "Inserted " + file.name + ". Tap Done, then select it in the Install list." },
-                    { error -> "Import failed: " + (error.message ?: "unknown error") },
+                    { inserted ->
+                        val names = inserted.joinToString(", ") { it.name }
+                        "Inserted " + inserted.size + " library/libraries: " + names + ". Tap Done, then select one in the Install list."
+                    },
+                    { error -> "Insert failed: " + (error.message ?: "unknown error") },
                 )
                 busy = false
             }
@@ -689,7 +796,7 @@ internal fun NativeModManagerDialog(appId: Int, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Insert a 64-bit ARM .so for Quest. Maximum size: 1 GiB per file. Large files are streamed to storage.")
+                Text("Insert a 64-bit ARM .so file, or select the ZIP pack containing multiple .so files. Maximum: 1 GiB expanded per insert.")
                 Text("After inserting a file, tap Done, return to Install, and choose that filename from the menu list. It will be included in the next patched install.")
                 Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     if (busy) CircularProgressIndicator() else Text("Insert .so")
@@ -766,7 +873,7 @@ replace_once(
         NativeModManagerDialog(appId = shownGame.appId, onDismiss = { showingNativeMods = false; if (pendingModInstall != null) showingModSelection = true })
     }
     if (showingModSelection && pendingModInstall != null) {
-        val choices = listOf(
+        val availableBundledChoices = listOf(
             Triple("ForeverCosmetx", "modmenu/arm64-v8a/libforevercosmetx.so", "libforevercosmetx.so"),
             Triple("GorillaCraft", "modmenu/arm64-v8a/libgorillacraft.so", "libgorillacraft.so"),
             Triple("II Reborn", "modmenu/arm64-v8a/libiireborn.so", "libiireborn.so"),
@@ -775,6 +882,9 @@ replace_once(
             Triple("Utilla", "modmenu/arm64-v8a/libutilla.so", "libutilla.so"),
             Triple("Jarvis", "modmenu/arm64-v8a/libjarvis.so", "libjarvis.so"),
         )
+        val choices = availableBundledChoices.filter { (_, assetPath, _) ->
+            runCatching { context.assets.open(assetPath).use { } }.isSuccess
+        }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
                 if (!modMenuInstallBusy) {
@@ -791,7 +901,7 @@ replace_once(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Choose one menu, or insert a custom .so. After inserting it, close this tab and select the file here.")
+                    Text("Choose one menu below, or tap Insert .so to add a .so file or a ZIP pack. After inserting, tap Done to return here and select the menu you want.")
                     if (modMenuInstallBusy) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator()
@@ -831,7 +941,7 @@ replace_once(
                     val importedLibraries = ModLibraryStore.list(context, pendingModInstall!!.first.appId)
                     if (importedLibraries.isNotEmpty()) {
                         androidx.compose.material3.HorizontalDivider()
-                        Text("Imported .so files")
+                        Text("Inserted libraries — tap one to use it")
                         importedLibraries.forEach { file ->
                             val label = when (file.name) {
                                 "libforevercosmetx.so" -> "ForeverCosmetx"
