@@ -26,8 +26,8 @@ def replace_once(rel, old, new, label):
 
 # Preserve the uploaded Questloader package name and move the version code forward.
 replace_once("app/build.gradle.kts", 'applicationId = "app.gameport"', 'applicationId = "nkhhi.questloader.fixedmods"', "Questloader application ID")
-replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 21", "Questloader version code")
-replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.4"', "Questloader version name")
+replace_once("app/build.gradle.kts", "versionCode = 1100", "versionCode = 22", "Questloader version code")
+replace_once("app/build.gradle.kts", 'versionName = "0.11.0"', 'versionName = "1.8.5"', "Questloader version name")
 replace_once("app/build.gradle.kts", 'applicationIdSuffix = ".dev"', 'applicationIdSuffix = ""', "keep Questloader package ID")
 replace_once("app/src/main/res/values/strings.xml", '<string name="app_name">GamePort</string>', '<string name="app_name">Questloader Mod Loader</string>', "Questloader launcher label")
 
@@ -327,13 +327,14 @@ public final class ModLibraryStore {
                             size += count;
                         }
                         output.flush();
-                    } finally {
-                        zip.closeEntry();
                     }
                     if (tooLarge) {
                         temporary.delete();
+                        // Do not call closeEntry() for an oversized entry: it drains the remaining
+                        // decompressed data and can defeat the archive size limit.
                         throw new IOException("The ZIP expands past the 1 GiB import limit.");
                     }
+                    zip.closeEntry();
                     expanded += size;
                     if (size < header.length || !isArm64Elf(header)) {
                         temporary.delete();
