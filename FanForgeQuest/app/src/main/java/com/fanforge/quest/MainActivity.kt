@@ -66,9 +66,31 @@ class MainActivity : Activity() {
         return File(File(File(filesDir, "targets"), key), "mods")
     }
 
-    private fun targetMods(): List<File> = targetModDirectory()?.listFiles()
-        ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in setOf("dll", "so") }
-        ?.sortedBy { it.name.lowercase(Locale.ROOT) }.orEmpty()
+    private fun targetModDirectories(): List<File> {
+        val root = File(filesDir, "targets")
+        val dirs = mutableListOf<File>()
+        targetModDirectory()?.let { dirs.add(it) }
+
+        // Read profiles created by older versions so uploaded mods don't appear to vanish
+        // after the package-ID mapping fix or after switching between installed/imported APK.
+        selectedPackage?.let { pkg ->
+            dirs.add(File(File(root, "installed_" + pkg), "mods"))
+        }
+        selectedApkPath?.let { path ->
+            val apk = File(path)
+            val suffix = apk.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            dirs.add(File(File(root, "imported_" + suffix), "mods"))
+            val info = try { packageManager.getPackageArchiveInfo(apk.absolutePath, 0) } catch (_: Exception) { null }
+            info?.packageName?.let { pkg -> dirs.add(File(File(root, "installed_" + pkg), "mods")) }
+        }
+
+        return dirs.distinctBy { it.absolutePath }
+    }
+
+    private fun targetMods(): List<File> = targetModDirectories()
+        .flatMap { it.listFiles()?.filter { f -> f.isFile && f.extension.lowercase(Locale.ROOT) in setOf("dll", "so") }.orEmpty() }
+        .distinctBy { it.absolutePath }
+        .sortedBy { it.name.lowercase(Locale.ROOT) }
 
     private fun latestPreparedApk(): File? = File(filesDir, "prepared").listFiles()
         ?.filter { it.isFile && it.extension.equals("apk", true) }
