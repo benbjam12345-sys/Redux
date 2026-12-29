@@ -48,10 +48,16 @@ class MainActivity : Activity() {
     }
 
     private fun activeTargetKey(): String? {
-        selectedPackage?.let { return "installed_" + it }
+        // Use the APK package ID for installed and imported copies of the same game.
+        // This prevents uploaded mods from appearing to disappear when switching
+        // from the installed library entry to that game's imported APK.
+        selectedPackage?.let { return "game_" + it }
         val path = selectedApkPath ?: return null
         val apk = File(path)
         if (!apk.isFile) return null
+        val archive = try { packageManager.getPackageArchiveInfo(apk.absolutePath, 0) } catch (_: Exception) { null }
+        val packageId = archive?.packageName
+        if (!packageId.isNullOrBlank()) return "game_" + packageId
         return "imported_" + apk.nameWithoutExtension.replace(Regex("[^A-Za-z0-9._-]"), "_")
     }
 
@@ -194,8 +200,8 @@ class MainActivity : Activity() {
         )
         addStepCard(
             right, "2", "REMOVE RESTRICTIONS",
-            "Click to check compatibility status. Real patching requires support for this exact fan game.",
-            "CHECK COMPATIBILITY", 0xFF252C34.toInt(),
+            "Run the compatibility/patch check for the selected target.",
+            "RUN STEP 2 CHECK", 0xFF252C34.toInt(),
             action = { showRestrictionNotice() }
         )
         addStepCard(
@@ -352,17 +358,34 @@ class MainActivity : Activity() {
             render("Input check failed: " + errors.joinToString(" ") + " Import a correct DLL/SO file and try again.")
             return
         }
-        if (selectedApkPath == null) {
-            render("UPLOAD CHECK PASSED: " + mods.size + " mod file(s) are readable. This target is installed, but its APK has not been imported. Import the matching fan-game APK to prepare an APK patch.")
-        } else {
-            render("UPLOAD CHECK PASSED: " + mods.size + " mod file(s) are readable. PATCH NOT COMPLETED: this build needs a compatible loader/patch adapter for this exact fan game before it can produce a working modified APK.")
-        }
+        render("STEP 1 COMPLETE — VALIDATION PASSED. Target found; " + mods.size +
+            " uploaded mod file(s) are readable. You can now open Step 2. This confirms file integrity only; it does not prove that the mod matches the game or can be loaded.")
     }
 
     private fun showRestrictionNotice() {
+        val target = currentTargetName() ?: "No target selected"
+        val packageId = when {
+            selectedPackage != null -> selectedPackage
+            selectedApkPath != null -> {
+                val f = File(selectedApkPath!!)
+                try { packageManager.getPackageArchiveInfo(f.absolutePath, 0)?.packageName } catch (_: Exception) { null }
+            }
+            else -> null
+        }
+        val mods = targetMods()
+        val message = when {
+            activeTargetKey() == null ->
+                "Select an installed game or import a fan-game APK first, then run Step 1."
+            mods.isEmpty() ->
+                "No uploaded mod files were found for this target. Add a DLL/SO in Step 1 and validate again."
+            else ->
+                "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
+                "\nUploaded files: " + mods.size +
+                "\n\nStep 1 passed. This build does not include a patch adapter for this package, so it cannot honestly report that restrictions were removed or create a working modified APK. Arbitrary DLL/SO files require a loader compatible with this exact game's engine and version. No game code has been changed."
+        }
         AlertDialog.Builder(this)
-            .setTitle("Game-specific patch required")
-            .setMessage("No universal restriction remover is included. This fan game needs a compatible patch adapter/loader before game code can be changed. This step has not modified the APK.")
+            .setTitle(if (activeTargetKey() != null && mods.isNotEmpty()) "Step 2 compatibility result" else "Step 2 needs input")
+            .setMessage(message)
             .setPositiveButton("OK", null)
             .show()
     }
