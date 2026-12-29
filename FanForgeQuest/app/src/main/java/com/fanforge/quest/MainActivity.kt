@@ -409,43 +409,73 @@ class MainActivity : Activity() {
         val mods = targetMods()
         val looksLikeCoreTag = packageId.equals("com.CoreLLCs.CoreTag", ignoreCase = true) ||
             target.contains("Core Tag", ignoreCase = true)
+        val isOfficialGorillaTag = packageId.equals(OFFICIAL_GORILLA_TAG_PACKAGE, ignoreCase = true)
         val hasSeralythMenu = mods.any { it.name.contains("seralyth", ignoreCase = true) }
         val hasDll = mods.any { it.extension.equals("dll", ignoreCase = true) }
         val hasSo = mods.any { it.extension.equals("so", ignoreCase = true) }
 
-        val title: String
+        if (looksLikeCoreTag && hasSeralythMenu) {
+            val installedGorillaTag = findOfficialGorillaTag()
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("This DLL targets a different game")
+                .setMessage(
+                    "Selected target: " + target + "\nPackage: " + (packageId ?: "unknown") +
+                    "\nUploaded file: Seralyth Menu DLL\n\n" +
+                    "The file is readable, but Seralyth Menu is documented for Gorilla Tag, not Core Tag. " +
+                    "No restriction has been removed and no APK has been patched.\n\n" +
+                    "You can switch to the installed Gorilla Tag app (if present), or keep Core Tag and use a mod specifically built for Core Tag."
+                )
+                .setNegativeButton("KEEP CORE TAG", null)
+                .setNeutralButton("IMPORT GORILLA TAG APK") { _, _ ->
+                    stageCurrentModsForTargetSwitch()
+                    openPicker(PickerMode.APK)
+                }
+            if (installedGorillaTag != null) {
+                dialog.setPositiveButton("SWITCH TO GORILLA TAG") { _, _ ->
+                    switchToGorillaTag(installedGorillaTag)
+                }
+            } else {
+                dialog.setPositiveButton("SEARCH LIBRARY") { _, _ ->
+                    librarySearchQuery = "Gorilla Tag"
+                    render("Searching the installed library for Gorilla Tag. If it is not listed, import its APK.")
+                }
+            }
+            dialog.show()
+            return
+        }
+
         val message: String
+        val title: String
         when {
             activeTargetKey() == null -> {
                 title = "Step 2 needs a target"
-                message = "Select an installed fan game or import its APK first, then run Step 1."
+                message = "Select an installed game or import its APK first, then run Step 1."
             }
             mods.isEmpty() -> {
                 title = "Step 2 needs a mod file"
                 message = "No uploaded DLL/SO was found for this target. Import a mod in Step 1, then validate again."
             }
-            looksLikeCoreTag && hasSeralythMenu -> {
-                title = "Compatibility mismatch"
-                message = "Target APK: " + target + "\nPackage: " + (packageId ?: "unknown") +
-                    "\nUploaded mod: Seralyth Menu\n\nThe selected APK is Core Tag, while Seralyth Menu is documented as a Gorilla Tag plugin. This upload is readable, but the app has no evidence that this DLL supports Core Tag. It cannot turn a Gorilla Tag DLL into a Core Tag mod by removing restrictions. No patch was applied and no modified APK was created. Use a Core Tag-compatible mod build with a compatible Android loader."
+            isOfficialGorillaTag && hasSeralythMenu -> {
+                title = "Target matches Seralyth's game"
+                message = "The selected package is Gorilla Tag and the uploaded file is Seralyth Menu. Step 1 only confirmed that the file is readable. This manager does not install the BepInEx/Quest loader or write a plugin into Gorilla Tag's private files. The mod will only run when a compatible loader is already installed and configured. No modified APK was generated."
             }
             hasDll -> {
-                title = "DLL compatibility not established"
+                title = "DLL loader required"
                 message = "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
                     "\nUploaded files: " + mods.size +
-                    "\n\nThe file check passed, but a DLL does not automatically become a working Quest mod when it is uploaded. A target-compatible loader and a mod build that supports this game's engine/version are required. This app has no patch adapter for the selected target, so Step 2 cannot remove restrictions or produce a working modified APK. No game code has been changed."
+                    "\n\nThe uploaded DLL is stored and readable, but this app has no compatible loader/patch adapter registered for this target. It cannot remove restrictions or produce a working modified APK from the file alone."
             }
             hasSo -> {
-                title = "Native library check"
+                title = "Native library loader required"
                 message = "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
                     "\nUploaded files: " + mods.size +
-                    "\n\nThe .so file is stored and readable, but its ABI, entry point, and compatibility with this game's loader have not been verified. A .so file alone does not activate a mod. This app has no patch adapter for this target, so no modified APK was produced."
+                    "\n\nThe .so file is stored and readable, but this app has not verified its ABI, entry point, or compatibility with a loader for this game. No modified APK was produced."
             }
             else -> {
                 title = "No compatible patch adapter"
                 message = "Target: " + target + "\nPackage: " + (packageId ?: "unknown") +
                     "\nUploaded files: " + mods.size +
-                    "\n\nThe file check passed, but no compatible patch adapter is registered for this game's package. Step 2 cannot truthfully report that restrictions were removed. No game code has been changed and no modified APK was produced."
+                    "\n\nNo patch adapter is registered for this game's package, so this step has not changed game code or produced a modified APK."
             }
         }
 
@@ -454,6 +484,74 @@ class MainActivity : Activity() {
             .setMessage(message)
             .setPositiveButton("OK", null)
             .show()
+    }
+
+    private fun findOfficialGorillaTag(): LaunchableApp? = getLaunchableApps().firstOrNull {
+        it.packageName.equals(OFFICIAL_GORILLA_TAG_PACKAGE, ignoreCase = true) ||
+            (it.label.contains("Gorilla Tag", ignoreCase = true) &&
+                !it.label.contains("Core Tag", ignoreCase = true))
+    }
+
+    private fun stageCurrentModsForTargetSwitch(): Int {
+        val stage = File(filesDir, "pending_mod_transfer")
+        if (stage.exists()) stage.deleteRecursively()
+        if (!stage.mkdirs()) return 0
+        var copied = 0
+        targetMods().forEach { mod ->
+            try {
+                mod.copyTo(File(stage, mod.name), overwrite = true)
+                copied++
+            } catch (_: Exception) { }
+        }
+        prefs.edit().putBoolean("pending_mod_transfer", copied > 0).apply()
+        return copied
+    }
+
+    private fun copyPendingModsToSelectedTarget(): Int {
+        if (!prefs.getBoolean("pending_mod_transfer", false)) return 0
+        if (!selectedTargetPackageId().equals(OFFICIAL_GORILLA_TAG_PACKAGE, ignoreCase = true)) return -1
+        val stage = File(filesDir, "pending_mod_transfer")
+        val targetDir = targetModDirectory() ?: return -1
+        if (!targetDir.exists() && !targetDir.mkdirs()) return -1
+        var copied = 0
+        stage.listFiles()?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) in setOf("dll", "so") }?.forEach { file ->
+            try {
+                var destination = File(targetDir, file.name)
+                if (destination.exists()) destination = File(targetDir, System.currentTimeMillis().toString() + "_" + file.name)
+                file.copyTo(destination, overwrite = false)
+                copied++
+            } catch (_: Exception) { }
+        }
+        stage.deleteRecursively()
+        prefs.edit().putBoolean("pending_mod_transfer", false).apply()
+        return copied
+    }
+
+    private fun switchToGorillaTag(app: LaunchableApp) {
+        val previousMods = targetMods()
+        val updated = fanGames()
+        updated.add(app.packageName)
+        saveFanGames(updated)
+        selectedPackage = app.packageName
+        selectedApkPath = null
+        prefs.edit().putString("selected_package", app.packageName)
+            .remove("selected_apk_target").apply()
+
+        val targetDir = targetModDirectory()
+        var copied = 0
+        if (targetDir != null) {
+            if (!targetDir.exists()) targetDir.mkdirs()
+            previousMods.forEach { mod ->
+                try {
+                    var destination = File(targetDir, mod.name)
+                    if (destination.exists()) destination = File(targetDir, System.currentTimeMillis().toString() + "_" + mod.name)
+                    mod.copyTo(destination, overwrite = false)
+                    copied++
+                } catch (_: Exception) { }
+            }
+        }
+        render("Switched to " + app.label + ". Copied " + copied +
+            " mod file(s) into its FanForge profile. This only organizes the files; a compatible Quest/BepInEx loader is still required for a DLL to run.")
     }
 
     private fun installModifiedApk() {
@@ -588,7 +686,16 @@ class MainActivity : Activity() {
                 selectedPackage = null
                 selectedApkPath = destination.absolutePath
                 prefs.edit().remove("selected_package").putString("selected_apk_target", destination.absolutePath).apply()
-                render("APK imported and selected: " + destination.name + ". Step 1 is ready for a mod file.")
+                val transferred = copyPendingModsToSelectedTarget()
+                if (transferred > 0) {
+                    render("APK imported and selected: " + destination.name + ". Copied " + transferred +
+                        " staged mod file(s) to this target profile. Files are stored only; a compatible loader is needed to run them.")
+                } else if (transferred == -1) {
+                    render("APK imported and selected: " + destination.name +
+                        ". The staged Seralyth file was not copied because this APK is not the official Gorilla Tag package. Use a compatible mod for this target.")
+                } else {
+                    render("APK imported and selected: " + destination.name + ". Step 1 is ready for a mod file.")
+                }
             } else {
                 render("UPLOADED ✓  " + destination.name + " — file copied into this game's profile. It is stored, not active; a compatible loader is required before the game can run it.")
             }
@@ -681,5 +788,6 @@ class MainActivity : Activity() {
         private const val REQUEST_APK = 401
         private const val REQUEST_MOD = 402
         private const val REQUEST_INSTALL_SOURCE = 403
+        private const val OFFICIAL_GORILLA_TAG_PACKAGE = "com.AnotherAxiom.GorillaTag"
     }
 }
