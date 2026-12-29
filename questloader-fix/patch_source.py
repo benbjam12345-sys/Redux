@@ -59,13 +59,13 @@ rel = "core/install/src/main/kotlin/app/gameport/core/install/GameInstallReposit
 replace_once(
     rel,
     "owner = context.packageName, storeDisguise = disguiseInForce(game.appId), allFilesAccess = gameSettings.get(game.appId).allFilesAccess)",
-    "owner = context.packageName, storeDisguise = disguiseInForce(game.appId), allFilesAccess = gameSettings.get(game.appId).allFilesAccess, modLibraryFiles = ModLibraryStore.list(context, game.appId))",
+    "owner = context.packageName, storeDisguise = disguiseInForce(game.appId), allFilesAccess = gameSettings.get(game.appId).allFilesAccess, modLibraryFiles = ModLibraryStore.selectedForPatch(context, game.appId))",
     "normal patch context",
 )
 replace_once(
     rel,
     "allFilesAccess = gameSettings.get(appId).allFilesAccess), patches)",
-    "allFilesAccess = gameSettings.get(appId).allFilesAccess, modLibraryFiles = ModLibraryStore.list(context, appId)), patches)",
+    "allFilesAccess = gameSettings.get(appId).allFilesAccess, modLibraryFiles = ModLibraryStore.selectedForPatch(context, appId)), patches)",
     "repatch context",
 )
 replace_once(
@@ -177,6 +177,66 @@ public final class ModLibraryStore {
         return total;
     }
 
+    private static File selectionFile(Context context, int appId) throws IOException {
+        return new File(directory(context, appId), ".selected-library");
+    }
+
+    private static String selectedName(Context context, int appId) {
+        try {
+            File file = selectionFile(context, appId);
+            if (!file.isFile()) return null;
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(file),
+                            java.nio.charset.StandardCharsets.UTF_8))) {
+                String name = reader.readLine();
+                return validName(name) ? name : null;
+            }
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    /** Select exactly one imported library for the next patch/install. */
+    public static boolean selectLibrary(Context context, int appId, String name) {
+        if (!validName(name)) return false;
+        boolean found = false;
+        for (File candidate : list(context, appId)) {
+            if (candidate.getName().equals(name) && candidate.isFile() && candidate.length() > 0) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+        try (FileOutputStream output = new FileOutputStream(selectionFile(context, appId), false)) {
+            output.write((name + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.flush();
+            return true;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    /** Return the chosen library only; if several old imports exist, require the user to choose one. */
+    public static List<File> selectedForPatch(Context context, int appId) {
+        List<File> all = list(context, appId);
+        if (all.isEmpty()) return all;
+        String selected = selectedName(context, appId);
+        if (selected != null) {
+            for (File file : all) {
+                if (file.getName().equals(selected)) {
+                    List<File> result = new ArrayList<>();
+                    result.add(file);
+                    return result;
+                }
+            }
+        }
+        if (all.size() == 1) {
+            selectLibrary(context, appId, all.get(0).getName());
+            return all;
+        }
+        return new ArrayList<>();
+    }
+
     public static boolean delete(Context context, int appId, String name) {
         if (!validName(name)) return false;
         try {
@@ -184,6 +244,10 @@ public final class ModLibraryStore {
             File legacy = new File(legacyDirectory(context), name);
             boolean localOk = !file.exists() || file.delete();
             boolean legacyOk = !legacy.exists() || legacy.delete();
+            if (name.equals(selectedName(context, appId))) {
+                File marker = selectionFile(context, appId);
+                if (marker.exists() && !marker.delete()) return false;
+            }
             return localOk && legacyOk;
         } catch (IOException ignored) {
             return false;
@@ -210,8 +274,9 @@ public final class ModLibraryStore {
         if (name == null || name.trim().isEmpty()) throw new IOException("The selected file has no usable filename.");
         name = name.substring(name.lastIndexOf('/') + 1);
         name = name.substring(name.lastIndexOf('\\') + 1);
-        if (!validName(name)) throw new IOException("Use a native library named libSomething.so.");
-        if (declaredSize != null && (declaredSize <= 0 || declaredSize > MAX_IMPORT_BYTES)) {
+        name = normalizeLibraryName(name);
+        if (name == null) throw new IOException("Choose a shared-library file ending in .so.");
+        if (declaredSize != null && declaredSize > MAX_IMPORT_BYTES) {
             throw new IOException("A .so file must be smaller than or equal to 1 GiB.");
         }
 
@@ -253,6 +318,10 @@ public final class ModLibraryStore {
             }
             if (destination.exists() && !destination.delete()) throw new IOException("Could not replace the existing file.");
             if (!temporary.renameTo(destination)) throw new IOException("Could not finish importing the .so file.");
+            if (!selectLibrary(context, appId, destination.getName())) {
+                destination.delete();
+                throw new IOException("The file was copied, but could not be selected for installation.");
+            }
             return destination;
         } finally {
             if (temporary.exists()) temporary.delete();
@@ -310,10 +379,28 @@ public final class ModLibraryStore {
             }
             if (destination.exists() && !destination.delete()) throw new IOException("Could not replace the selected menu.");
             if (!temporary.renameTo(destination)) throw new IOException("Could not finish selecting the bundled menu.");
+            if (!selectLibrary(context, appId, destination.getName())) {
+                destination.delete();
+                throw new IOException("The menu was copied, but could not be selected for installation.");
+            }
             return destination;
         } finally {
             if (temporary.exists()) temporary.delete();
         }
+    }
+
+    private static String normalizeLibraryName(String original) {
+        if (original == null) return null;
+        String name = original.trim();
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".so")) return null;
+        String base = name.substring(0, name.length() - 3);
+        if (base.startsWith("lib")) base = base.substring(3);
+        base = base.replaceAll("[^A-Za-z0-9_.+-]", "_");
+        base = base.replaceAll("_+", "_");
+        base = base.replaceAll("^[^A-Za-z0-9]+", "");
+        if (base.isEmpty()) return null;
+        String normalized = "lib" + base + ".so";
+        return validName(normalized) ? normalized : null;
     }
 
     private static boolean validName(String name) {
@@ -420,6 +507,7 @@ import android.app.Application;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -448,10 +536,25 @@ public final class ModNativeLibraryLoader {
     }
 
     private static void startWorker(final Context context) {
-        // ContentProvider.onCreate runs before the game's Activity. Load synchronously here so
-        // JNI_OnLoad can register an IL2CPP-init hook before Unity begins loading its native runtime.
-        // The libraries are expected to return from JNI_OnLoad after installing their own init hooks.
-        loadSelected(context);
+        Thread worker = new Thread(new Runnable() {
+            @Override public void run() {
+                // Importers previously attempted JNI_OnLoad before libil2cpp.so existed in the
+                // target process. Give Unity time to initialize its native runtime first.
+                final long deadline = SystemClock.elapsedRealtime() + 60000L;
+                while (SystemClock.elapsedRealtime() < deadline && !isUnityMapped()) {
+                    SystemClock.sleep(100L);
+                }
+                if (!isUnityMapped()) {
+                    log(context, "FAILED: libil2cpp.so was not mapped within 60 seconds; no native menus loaded.");
+                    return;
+                }
+                SystemClock.sleep(500L);
+                log(context, "Unity IL2CPP detected; attempting selected native library.");
+                loadSelected(context);
+            }
+        }, "QLModLoader");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private static boolean isUnityMapped() {
@@ -477,7 +580,12 @@ public final class ModNativeLibraryLoader {
                 }
                 String libraryName = filename.substring(3, filename.length() - 3);
                 try {
-                    System.loadLibrary(libraryName);
+                    File extracted = new File(context.getApplicationInfo().nativeLibraryDir, filename);
+                    if (extracted.isFile()) {
+                        System.load(extracted.getAbsolutePath());
+                    } else {
+                        System.loadLibrary(libraryName);
+                    }
                     Log.i(TAG, "Loaded native mod library " + filename);
                     log(context, "LOADED " + filename);
                 } catch (Throwable failure) {
@@ -596,7 +704,15 @@ internal fun NativeModManagerDialog(appId: Int, onDismiss: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(file.name, modifier = Modifier.weight(1f))
+                            Text(
+                                when (file.name) {
+                                    "libdumbass.so" -> "Mercury Menu (" + file.name + ")"
+                                    "libFlowClient.so" -> "Flow Client (" + file.name + ")"
+                                    "libVyxClient.so" -> "Vyx Client (" + file.name + ")"
+                                    else -> file.name
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                             TextButton(onClick = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) { ModLibraryStore.delete(context, appId, file.name) }
@@ -640,7 +756,7 @@ replace_once(
     "    val shownGame = (uiState as? GameUiState.Content)?.game\n",
     """    val shownGame = (uiState as? GameUiState.Content)?.game
     if (showingNativeMods && shownGame != null) {
-        NativeModManagerDialog(appId = shownGame.appId, onDismiss = { showingNativeMods = false })
+        NativeModManagerDialog(appId = shownGame.appId, onDismiss = { showingNativeMods = false; if (pendingModInstall != null) showingModSelection = true })
     }
     if (showingModSelection && pendingModInstall != null) {
         val choices = listOf(
@@ -650,7 +766,7 @@ replace_once(
             Triple("Utilla", "modmenu/arm64-v8a/libutilla.so", "libutilla.so"),
             Triple("Vyx Client", "modmenu/custom/arm64-v8a/libVyxClient.so", "libVyxClient.so"),
             Triple("Flow Client", "modmenu/custom/arm64-v8a/libFlowClient.so", "libFlowClient.so"),
-            Triple("Flow.lol variant", "modmenu/custom/arm64-v8a/libdumbass.so", "libdumbass.so"),
+            Triple("Mercury Menu", "modmenu/custom/arm64-v8a/libdumbass.so", "libdumbass.so"),
         )
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
@@ -700,12 +816,54 @@ replace_once(
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(label) }
                     }
+                    val importedLibraries = ModLibraryStore.list(context, pendingModInstall!!.first.appId)
+                    if (importedLibraries.isNotEmpty()) {
+                        androidx.compose.material3.HorizontalDivider()
+                        Text("Imported .so files")
+                        importedLibraries.forEach { file ->
+                            val label = when (file.name) {
+                                "libdumbass.so" -> "Mercury Menu"
+                                "libFlowClient.so" -> "Flow Client"
+                                "libVyxClient.so" -> "Vyx Client"
+                                else -> file.name.removePrefix("lib").removeSuffix(".so")
+                                    .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+                            }
+                            TextButton(
+                                onClick = {
+                                    val request = pendingModInstall
+                                    if (request != null && !modMenuInstallBusy) {
+                                        modMenuInstallBusy = true
+                                        modSelectionStatus = null
+                                        modMenuScope.launch {
+                                            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                runCatching {
+                                                    check(ModLibraryStore.selectLibrary(context, request.first.appId, file.name)) {
+                                                        "Could not select " + file.name
+                                                    }
+                                                }
+                                            }
+                                            modMenuInstallBusy = false
+                                            val failure = result.exceptionOrNull()
+                                            if (failure == null) {
+                                                showingModSelection = false
+                                                pendingModInstall = null
+                                                viewModel.onInstall(request.first, request.second)
+                                            } else {
+                                                modSelectionStatus = "Could not use " + label + ": " + (failure.message ?: "unknown error") + "."
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !modMenuInstallBusy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(label) }
+                        }
+                    }
                     androidx.compose.material3.HorizontalDivider()
                     TextButton(
                         onClick = {
                             if (!modMenuInstallBusy) {
                                 showingModSelection = false
-                                pendingModInstall = null
                                 showingNativeMods = true
                             }
                         },
