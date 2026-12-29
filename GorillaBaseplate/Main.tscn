@@ -9,6 +9,7 @@ script = ExtResource("1_main")
 
 [node name="XRCamera3D" type="XRCamera3D" parent="XROrigin3D"]
 position = Vector3(0, 1.65, 4)
+current = true
 
 [node name="LeftHand" type="XRController3D" parent="XROrigin3D"]
 tracker = &"left_hand"
