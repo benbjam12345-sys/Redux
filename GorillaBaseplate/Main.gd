@@ -8,9 +8,9 @@ extends Node3D
 const PLATE_SIZE: float = 80.0
 const FLOOR_TOP: float = 0.0
 const HAND_DOT_RADIUS: float = 0.085
-const HAND_CONTACT_HEIGHT: float = 0.28
+const HAND_CONTACT_HEIGHT: float = 1.35
 const MAX_HAND_STEP: float = 0.50
-const MAX_PUSH_PER_FRAME: float = 0.15
+const MAX_PUSH_PER_FRAME: float = 0.25
 const MAX_MOVE_SPEED: float = 6.0
 const STICK_DEADZONE: float = 0.18
 const STICK_WALK_SPEED: float = 2.8
@@ -63,7 +63,8 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var total_push: Vector3 = Vector3.ZERO
-	var contact_count: int = 0
+	var moving_hand_count: int = 0
+	var touching_hand_count: int = 0
 
 	for hand: XRController3D in [left_hand, right_hand]:
 		var key: int = hand.get_instance_id()
@@ -78,18 +79,22 @@ func _physics_process(delta: float) -> void:
 		var was_touching: bool = bool(_was_touching_floor.get(key, false))
 
 		if touching:
-			contact_count += 1
+			touching_hand_count += 1
 			if was_touching and _hand_anchors.has(key):
-				# A planted hand stays at its contact point. Moving the hand
-				# left/right therefore moves the player in the opposite direction.
+				# Keep a planted hand fixed in world space. Moving the tracked
+				# grip point creates an equal-and-opposite correction for XROrigin.
 				var anchor: Vector3 = _hand_anchors[key]
 				var correction: Vector3 = anchor - hand_position
 				correction.y = 0.0
 				if correction.length() > MAX_HAND_STEP:
 					correction = correction.normalized() * MAX_HAND_STEP
-				total_push += correction
+
+				if correction.length() > 0.001:
+					total_push += correction
+					moving_hand_count += 1
 			else:
-				# Start a new contact at the controller's current point on the floor.
+				# First touch pins the hand. The vertical component is ignored
+				# so the virtual hand can still move horizontally on the plate.
 				_hand_anchors[key] = Vector3(
 					hand_position.x,
 					FLOOR_TOP + HAND_DOT_RADIUS,
@@ -100,18 +105,18 @@ func _physics_process(delta: float) -> void:
 
 		_was_touching_floor[key] = touching
 
-	if contact_count > 0:
-		var push: Vector3 = (total_push / float(contact_count)).limit_length(MAX_PUSH_PER_FRAME)
-		if push.length() > 0.0005:
-			xr_origin.position.x += push.x
-			xr_origin.position.z += push.z
-			_horizontal_velocity = (push / maxf(delta, 0.001)).limit_length(MAX_MOVE_SPEED)
-		else:
-			_horizontal_velocity = _horizontal_velocity.move_toward(
-				Vector3.ZERO, RELEASE_DECELERATION * delta
-			)
+	if moving_hand_count > 0:
+		var push: Vector3 = (total_push / float(moving_hand_count)).limit_length(MAX_PUSH_PER_FRAME)
+		xr_origin.position.x += push.x
+		xr_origin.position.z += push.z
+		_horizontal_velocity = (push / maxf(delta, 0.001)).limit_length(MAX_MOVE_SPEED)
+	elif touching_hand_count > 0:
+		# A planted, stationary hand holds the player's position rather than
+		# cancelling out the hand movement or allowing drift.
+		_horizontal_velocity = Vector3.ZERO
 	else:
-		# Thumbstick backup remains available, but hand-push is the main method.
+		# A small amount of carry after the hand leaves the surface makes
+		# release feel like Gorilla-style push-off locomotion.
 		var stick: Vector2 = left_hand.get_vector2("primary")
 		if stick.length() < STICK_DEADZONE:
 			stick = Vector2.ZERO
@@ -138,10 +143,9 @@ func _physics_process(delta: float) -> void:
 		xr_origin.position.x += _horizontal_velocity.x * delta
 		xr_origin.position.z += _horizontal_velocity.z * delta
 
-	# Stage reference space keeps the physical floor and virtual plate aligned.
+	# Stage reference space keeps the tracked player origin at the floor.
 	xr_origin.position.y = 0.0
 
-	# Keep the player above the large plate; reset safely if they walk off.
 	var half_plate: float = PLATE_SIZE * 0.5 - 2.0
 	if absf(xr_origin.position.x) > half_plate or absf(xr_origin.position.z) > half_plate:
 		xr_origin.position.x = 0.0
