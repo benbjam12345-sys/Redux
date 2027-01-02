@@ -8,11 +8,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.novastudio.unitydesk"
+        applicationId = "com.novastudio.unitydesk.next"
         minSdk = 29
         targetSdk = 32
-        versionCode = 13
-        versionName = "0.5.3"
+        versionCode = 1
+        versionName = "0.5.4"
     }
 
     compileOptions {
