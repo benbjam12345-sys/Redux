@@ -75,7 +75,7 @@ class MainActivity : Activity() {
             }.getOrDefault(false)
         }
 
-        @JavascriptInterface fun toast(message: String) { runOnUiThread { toast(message) } }
+        @JavascriptInterface fun toast(message: String) { runOnUiThread { this@MainActivity.toast(message) } }
     }
 
     private fun launchPicker(kind: String) {
