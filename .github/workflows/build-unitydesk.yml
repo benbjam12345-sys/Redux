@@ -53,11 +53,11 @@ jobs:
           from pathlib import Path
           import re
           html = Path("UnityDeskQuest/project/app/src/main/assets/index.html").read_text()
-          match = html.split("<script>", 1)[1].split("</script>", 1)[0] if "<script>" in html and "</script>" in html else None
-          if not match:
+          start = html.find("<script>")
+          end = html.find("</script>", start + 8) if start >= 0 else -1
+          if start < 0 or end < 0:
               raise SystemExit("UnityDesk HTML script block missing")
-          Path("/tmp/unitydesk-inline.js").write_text(match.group(1))
-          PY
+          Path("/tmp/unitydesk-inline.js").write_text(html[start + 8:end])
           node --check /tmp/unitydesk-inline.js
 
       - name: Compile APK using Android Gradle Plugin
