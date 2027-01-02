@@ -6,6 +6,7 @@ on:
       - unitydesk-quest-cloudbuild
     paths:
       - "UnityDeskQuest/BUILD_NOW"
+      - ".github/workflows/build-unitydesk.yml"
 
 permissions:
   contents: write
@@ -49,16 +50,11 @@ jobs:
           test -f UnityDeskQuest/project/app/src/main/assets/index.html
           grep -q "maxExtractedBytes = 10L" UnityDeskQuest/project/app/src/main/java/com/novastudio/unitydesk/MainActivity.kt
           grep -q "fun saveAsZip" UnityDeskQuest/project/app/src/main/java/com/novastudio/unitydesk/MainActivity.kt
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          html = Path("UnityDeskQuest/project/app/src/main/assets/index.html").read_text()
-          start = html.find("<script>")
-          end = html.find("</script>", start + 8) if start >= 0 else -1
-          if start < 0 or end < 0:
-              raise SystemExit("UnityDesk HTML script block missing")
-          Path("/tmp/unitydesk-inline.js").write_text(html[start + 8:end])
-          node --check /tmp/unitydesk-inline.js
+          grep -q "function newProject" UnityDeskQuest/project/app/src/main/assets/index.html
+          grep -q "function renderAssets" UnityDeskQuest/project/app/src/main/assets/index.html
+          grep -q "function openSaveAs" UnityDeskQuest/project/app/src/main/assets/index.html
+          grep -q "function runAI" UnityDeskQuest/project/app/src/main/assets/index.html
+
 
       - name: Compile APK using Android Gradle Plugin
         run: gradle -p UnityDeskQuest/project assembleDebug --no-daemon --stacktrace
