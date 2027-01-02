@@ -5,18 +5,18 @@ on:
     branches:
       - unitydesk-quest-cloudbuild
     paths:
-      - "UnityDeskQuest/source.zip.b64"
+      - "UnityDeskQuest/project/**"
       - ".github/workflows/build-unitydesk.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
     name: Compile and validate installable APK
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
+      - name: Check out Android project
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -40,45 +40,62 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Unpack the actual Android Studio project
+      - name: Check Android project structure
         run: |
-          mkdir -p UnityDeskQuest/project
-          base64 --decode UnityDeskQuest/source.zip.b64 > /tmp/unitydesk-source.zip
-          unzip -q /tmp/unitydesk-source.zip -d UnityDeskQuest/project
           test -f UnityDeskQuest/project/settings.gradle.kts
+          test -f UnityDeskQuest/project/build.gradle.kts
+          test -f UnityDeskQuest/project/app/build.gradle.kts
           test -f UnityDeskQuest/project/app/src/main/AndroidManifest.xml
           test -f UnityDeskQuest/project/app/src/main/java/com/novastudio/unitydesk/MainActivity.kt
           test -f UnityDeskQuest/project/app/src/main/assets/index.html
 
-      - name: Compile APK with Android Gradle Plugin
+      - name: Compile APK using Android Gradle Plugin
         run: gradle -p UnityDeskQuest/project assembleDebug --no-daemon --stacktrace
 
-      - name: Validate Android package and signature
+      - name: Validate APK with official Android build tools
         run: |
+          set -euo pipefail
           APK="UnityDeskQuest/project/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee UnityDeskQuest/package-info.txt
-          grep -q "package: name='com.novastudio.unitydesk'" UnityDeskQuest/package-info.txt
-          cp "$APK" UnityDeskQuest-0.4.5.apk
+          grep -q "package: name='com.novastudio.unitydesk' versionCode='10' versionName='0.5.0'" UnityDeskQuest/package-info.txt
+          cp "$APK" UnityDeskQuest-0.5.0.apk
 
-      - name: Upload installable APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UnityDeskQuest-0.4.5-APK
-          path: UnityDeskQuest-0.4.5.apk
+          name: UnityDeskQuest-0.5.0-APK
+          path: UnityDeskQuest-0.5.0.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish build summary
+      - name: Publish direct APK download
+        if: success() && github.ref == 'refs/heads/unitydesk-quest-cloudbuild'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: unitydesk-quest-v0.5.0
+          name: UnityDesk Quest v0.5.0
+          body: |
+            UnityDesk Quest Android debug build.
+            Compiled with Android Gradle Plugin, Android SDK 35, D8 and AAPT2.
+            The APK is zip-aligned and verified with apksigner.
+            Note: this is a Unity-style project manager/editor prototype, not Unity's full compiler or runtime.
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          files: UnityDeskQuest-0.5.0.apk
+
+      - name: Summarize build
         if: always()
         run: |
           {
-            echo "## UnityDesk Quest cloud build"
+            echo "## UnityDesk Quest v0.5.0"
             echo ""
-            echo "- Source version: 0.4.5"
-            echo "- Application ID: com.novastudio.unitydesk"
-            echo "- Built using Android Gradle Plugin and Android SDK 35"
-            echo "- Package validation: zipalign + apksigner + aapt"
+            echo "- Android application ID: com.novastudio.unitydesk"
+            echo "- Compile SDK: 35"
+            echo "- Minimum SDK: 29"
+            echo "- Build: Gradle assembleDebug"
+            echo "- Package checks: zipalign, apksigner, and aapt"
           } >> "$GITHUB_STEP_SUMMARY"
