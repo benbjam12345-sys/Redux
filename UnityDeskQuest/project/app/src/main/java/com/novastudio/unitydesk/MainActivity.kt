@@ -210,9 +210,9 @@ class MainActivity : Activity() {
             try {
                 contentResolver.openOutputStream(uri)?.use { raw ->
                     ZipOutputStream(raw.buffered()).use { zip ->
-                        val files = root.walkTopDown().filter { it.isFile }.toList()
                         val buffer = ByteArray(128 * 1024)
-                        for (file in files) {
+                        for (file in root.walkTopDown()) {
+                            if (!file.isFile) continue
                             val relative = file.relativeTo(root).invariantSeparatorsPath
                             zip.putNextEntry(ZipEntry(relative))
                             FileInputStream(file).use { input ->
