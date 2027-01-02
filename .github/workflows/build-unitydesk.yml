@@ -60,14 +60,14 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee UnityDeskQuest/package-info.txt
-          grep -q "package: name='com.novastudio.unitydesk' versionCode='11' versionName='0.5.1'" UnityDeskQuest/package-info.txt
-          cp "$APK" UnityDeskQuest-0.5.1.apk
+          grep -q "package: name='com.novastudio.unitydesk' versionCode='12' versionName='0.5.2'" UnityDeskQuest/package-info.txt
+          cp "$APK" UnityDeskQuest-0.5.2.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UnityDeskQuest-0.5.1-APK
-          path: UnityDeskQuest-0.5.1.apk
+          name: UnityDeskQuest-0.5.2-APK
+          path: UnityDeskQuest-0.5.2.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -75,8 +75,8 @@ jobs:
         if: success() && github.ref == 'refs/heads/unitydesk-quest-cloudbuild'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: unitydesk-quest-v0.5.1
-          name: UnityDesk Quest v0.5.1
+          tag_name: unitydesk-quest-v0.5.2
+          name: UnityDesk Quest v0.5.2
           body: |
             UnityDesk Quest Android debug build.
             Compiled with Android Gradle Plugin, Android SDK 35, D8 and AAPT2.
@@ -85,13 +85,13 @@ jobs:
           prerelease: true
           make_latest: false
           overwrite_files: true
-          files: UnityDeskQuest-0.5.1.apk
+          files: UnityDeskQuest-0.5.2.apk
 
       - name: Summarize build
         if: always()
         run: |
           {
-            echo "## UnityDesk Quest v0.5.1"
+            echo "## UnityDesk Quest v0.5.2"
             echo ""
             echo "- Android application ID: com.novastudio.unitydesk"
             echo "- Compile SDK: 35"
