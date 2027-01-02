@@ -167,7 +167,7 @@ class MainActivity : Activity() {
                                         output.write(buffer, 0, n)
                                     }
                                 }
-                                listed.put(entry.name)
+                                if (listed.length() < 30000) listed.put(entry.name)
                             }
                             zip.closeEntry()
                         }
