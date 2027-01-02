@@ -14,6 +14,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FileInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
@@ -22,6 +25,9 @@ class MainActivity : Activity() {
     private var pendingPicker = ""
     private var projectRoot: File? = null
     private val pickerCode = 4127
+    private val zipSaveCode = 4128
+    private val htmlSaveCode = 4129
+    private var pendingHtml: String? = null
     private val maxEntries = 250000
     private val maxExtractedBytes = 10L * 1024L * 1024L * 1024L
     private val storageReserveBytes = 128L * 1024L * 1024L
@@ -77,6 +83,74 @@ class MainActivity : Activity() {
             }.getOrDefault(false)
         }
 
+        @JavascriptInterface fun createProject(name: String) {
+            runOnUiThread {
+                val safe = safeProjectName(name)
+                val root = uniqueProjectFolder(safe)
+                if (!root.mkdirs()) {
+                    toast("Could not create project folder")
+                    return@runOnUiThread
+                }
+                projectRoot = root
+                web.evaluateJavascript("window.newProjectCreated(${JSONObject.quote(root.name)});", null)
+            }
+        }
+
+        @JavascriptInterface fun setActiveProject(name: String) {
+            runOnUiThread {
+                val safe = safeProjectName(name)
+                val root = File(filesDir, "projects/$safe")
+                if (root.isDirectory) projectRoot = root
+                else toast("Project folder not found: $safe")
+            }
+        }
+
+        @JavascriptInterface fun saveAsZip() {
+            runOnUiThread {
+                val root = projectRoot
+                if (root == null || !root.isDirectory) {
+                    toast("Create or import a project before exporting.")
+                    return@runOnUiThread
+                }
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_TITLE, root.name + ".zip")
+                }
+                try { startActivityForResult(intent, zipSaveCode) }
+                catch (_: Exception) { toast("Could not open the save location picker.") }
+            }
+        }
+
+        @JavascriptInterface fun saveHtml(html: String) {
+            runOnUiThread {
+                if (html.length > 2 * 1024 * 1024) {
+                    toast("HTML preview is too large to export.")
+                    return@runOnUiThread
+                }
+                pendingHtml = html
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "text/html"
+                    putExtra(Intent.EXTRA_TITLE, (projectRoot?.name ?: "UnityDesk-Scene") + ".html")
+                }
+                try { startActivityForResult(intent, htmlSaveCode) }
+                catch (_: Exception) { pendingHtml = null; toast("Could not open the HTML save picker.") }
+            }
+        }
+
+        @JavascriptInterface fun buildUnityTarget(target: String) {
+            runOnUiThread {
+                toast("$target export needs the full Unity Editor and matching Unity Build Support. UnityDesk cannot compile arbitrary Unity projects yet.")
+            }
+        }
+
+        @JavascriptInterface fun requestXRPlay() {
+            runOnUiThread {
+                toast("Immersive OpenXR needs a Unity-built Quest app with Meta XR/OpenXR integration. This editor app can preview drafts but cannot start a Unity XR runtime.")
+            }
+        }
+
         @JavascriptInterface fun toast(message: String) { runOnUiThread { this@MainActivity.toast(message) } }
     }
 
@@ -98,9 +172,80 @@ class MainActivity : Activity() {
     @Deprecated("Android document picker callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != pickerCode || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == htmlSaveCode) pendingHtml = null
+            return
+        }
         val uri = data?.data ?: return
-        if (pendingPicker == "zip") importZip(uri) else importModel(uri)
+        when (requestCode) {
+            pickerCode -> if (pendingPicker == "zip") importZip(uri) else importModel(uri)
+            zipSaveCode -> exportProjectZip(uri)
+            htmlSaveCode -> {
+                val html = pendingHtml
+                pendingHtml = null
+                if (html != null) exportHtml(uri, html)
+            }
+        }
+    }
+
+    private fun exportHtml(uri: Uri, html: String) {
+        Thread({
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(html.toByteArray(Charsets.UTF_8)) }
+                    ?: throw IllegalStateException("Could not open destination")
+                runOnUiThread { toast("HTML preview saved.") }
+            } catch (e: Exception) {
+                runOnUiThread { toast("HTML export failed: ${e.message ?: "write error"}") }
+            }
+        }, "UnityDesk-HTML-Export").start()
+    }
+
+    private fun exportProjectZip(uri: Uri) {
+        val root = projectRoot
+        if (root == null || !root.isDirectory) {
+            toast("No active project to export.")
+            return
+        }
+        Thread({
+            try {
+                contentResolver.openOutputStream(uri)?.use { raw ->
+                    ZipOutputStream(raw.buffered()).use { zip ->
+                        val files = root.walkTopDown().filter { it.isFile }.toList()
+                        val buffer = ByteArray(128 * 1024)
+                        for (file in files) {
+                            val relative = file.relativeTo(root).invariantSeparatorsPath
+                            zip.putNextEntry(ZipEntry(relative))
+                            FileInputStream(file).use { input ->
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    zip.write(buffer, 0, n)
+                                }
+                            }
+                            zip.closeEntry()
+                        }
+                    }
+                } ?: throw IllegalStateException("Could not open destination")
+                runOnUiThread { toast("Project ZIP exported: ${root.name}.zip") }
+            } catch (e: Exception) {
+                runOnUiThread { toast("ZIP export failed: ${e.message ?: "write error"}") }
+            }
+        }, "UnityDesk-ZIP-Export").start()
+    }
+
+    private fun safeProjectName(name: String): String =
+        name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().take(48).ifBlank { "UnityProject" }
+
+    private fun uniqueProjectFolder(baseName: String): File {
+        val parent = File(filesDir, "projects")
+        parent.mkdirs()
+        var name = baseName
+        var suffix = 2
+        while (File(parent, name).exists()) {
+            name = "$baseName ($suffix)"
+            suffix++
+        }
+        return File(parent, name)
     }
 
     private fun displayName(uri: Uri): String {
@@ -111,13 +256,13 @@ class MainActivity : Activity() {
 
     private fun importZip(uri: Uri) {
         val originalName = displayName(uri)
-        val projectName = originalName.removeSuffix(".zip").removeSuffix(".ZIP")
-            .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(48).ifBlank { "UnityProject" }
+        val baseProjectName = safeProjectName(originalName.removeSuffix(".zip").removeSuffix(".ZIP"))
+        val root = uniqueProjectFolder(baseProjectName)
+        val projectName = root.name
         web.evaluateJavascript("window.importStarted && window.importStarted(${JSONObject.quote(projectName)});", null)
 
         // Extract on a worker thread so multi-gigabyte projects do not freeze the Quest UI.
         Thread({
-            val root = File(filesDir, "projects/$projectName")
             try {
                 if (root.exists() && !root.deleteRecursively()) {
                     throw IllegalStateException("Could not clear the previous project folder")
