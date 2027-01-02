@@ -1,0 +1,84 @@
+name: Build UnityDesk Quest APK
+
+on:
+  push:
+    branches:
+      - unitydesk-quest-cloudbuild
+    paths:
+      - "UnityDeskQuest/source.zip.b64"
+      - ".github/workflows/build-unitydesk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Compile and validate installable APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Accept Android SDK licenses and install platform
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Unpack the actual Android Studio project
+        run: |
+          mkdir -p UnityDeskQuest/project
+          base64 --decode UnityDeskQuest/source.zip.b64 > /tmp/unitydesk-source.zip
+          unzip -q /tmp/unitydesk-source.zip -d UnityDeskQuest/project
+          test -f UnityDeskQuest/project/settings.gradle.kts
+          test -f UnityDeskQuest/project/app/src/main/AndroidManifest.xml
+          test -f UnityDeskQuest/project/app/src/main/java/com/novastudio/unitydesk/MainActivity.kt
+          test -f UnityDeskQuest/project/app/src/main/assets/index.html
+
+      - name: Compile APK with Android Gradle Plugin
+        run: gradle -p UnityDeskQuest/project assembleDebug --no-daemon --stacktrace
+
+      - name: Validate Android package and signature
+        run: |
+          APK="UnityDeskQuest/project/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee UnityDeskQuest/package-info.txt
+          grep -q "package: name='com.novastudio.unitydesk'" UnityDeskQuest/package-info.txt
+          cp "$APK" UnityDeskQuest-0.4.5.apk
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnityDeskQuest-0.4.5-APK
+          path: UnityDeskQuest-0.4.5.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish build summary
+        if: always()
+        run: |
+          {
+            echo "## UnityDesk Quest cloud build"
+            echo ""
+            echo "- Source version: 0.4.5"
+            echo "- Application ID: com.novastudio.unitydesk"
+            echo "- Built using Android Gradle Plugin and Android SDK 35"
+            echo "- Package validation: zipalign + apksigner + aapt"
+          } >> "$GITHUB_STEP_SUMMARY"
