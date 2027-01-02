@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.StatFs
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -21,8 +22,9 @@ class MainActivity : Activity() {
     private var pendingPicker = ""
     private var projectRoot: File? = null
     private val pickerCode = 4127
-    private val maxEntries = 30000
-    private val maxExtractedBytes = 512L * 1024L * 1024L
+    private val maxEntries = 250000
+    private val maxExtractedBytes = 10L * 1024L * 1024L * 1024L
+    private val storageReserveBytes = 128L * 1024L * 1024L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,53 +113,83 @@ class MainActivity : Activity() {
         val originalName = displayName(uri)
         val projectName = originalName.removeSuffix(".zip").removeSuffix(".ZIP")
             .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(48).ifBlank { "UnityProject" }
-        val root = File(filesDir, "projects/$projectName")
-        try {
-            if (root.exists()) root.deleteRecursively()
-            if (!root.mkdirs()) throw IllegalStateException("Could not create project folder")
-            var count = 0
-            var total = 0L
-            val listed = JSONArray()
-            contentResolver.openInputStream(uri)?.use { input ->
-                ZipInputStream(input).use { zip ->
-                    while (true) {
-                        val entry = zip.nextEntry ?: break
-                        count++
-                        if (count > maxEntries) throw IllegalStateException("ZIP contains too many entries")
-                        val out = File(root, entry.name)
-                        val canonicalRoot = root.canonicalPath + File.separator
-                        if (out.canonicalPath != root.canonicalPath && !out.canonicalPath.startsWith(canonicalRoot)) {
-                            throw IllegalStateException("Unsafe ZIP path was blocked")
-                        }
-                        if (entry.isDirectory) {
-                            out.mkdirs()
-                        } else {
-                            out.parentFile?.mkdirs()
-                            FileOutputStream(out).use { output ->
-                                val buffer = ByteArray(32768)
-                                while (true) {
-                                    val n = zip.read(buffer)
-                                    if (n <= 0) break
-                                    total += n
-                                    if (total > maxExtractedBytes) throw IllegalStateException("ZIP expands beyond the 512 MB safety limit")
-                                    output.write(buffer, 0, n)
-                                }
-                            }
-                            listed.put(entry.name)
-                        }
-                        zip.closeEntry()
-                    }
+        web.evaluateJavascript("window.importStarted && window.importStarted(${JSONObject.quote(projectName)});", null)
+
+        // Extract on a worker thread so multi-gigabyte projects do not freeze the Quest UI.
+        Thread({
+            val root = File(filesDir, "projects/$projectName")
+            try {
+                if (root.exists() && !root.deleteRecursively()) {
+                    throw IllegalStateException("Could not clear the previous project folder")
                 }
-            } ?: throw IllegalStateException("Could not read selected ZIP")
-            projectRoot = root
-            val json = listed.toString()
-            val nameJson = JSONObject.quote(projectName)
-            web.evaluateJavascript("window.projectLoaded($nameJson, $json);", null)
-            toast("Imported $projectName — $count entries")
-        } catch (e: Exception) {
-            root.deleteRecursively()
-            toast("ZIP import failed: ${e.message ?: "invalid archive"}")
-        }
+                if (!root.mkdirs()) throw IllegalStateException("Could not create project folder")
+
+                val freeBytes = StatFs(root.absolutePath).availableBytes
+                val usableBytes = (freeBytes - storageReserveBytes).coerceAtLeast(0L)
+                val extractionLimit = minOf(maxExtractedBytes, usableBytes)
+                if (extractionLimit < 1024L * 1024L) {
+                    throw IllegalStateException("Not enough free headset storage. Free up space and try again.")
+                }
+
+                var count = 0
+                var total = 0L
+                val listed = JSONArray()
+                contentResolver.openInputStream(uri)?.use { input ->
+                    ZipInputStream(input).use { zip ->
+                        while (true) {
+                            val entry = zip.nextEntry ?: break
+                            count++
+                            if (count > maxEntries) {
+                                throw IllegalStateException("ZIP has more than $maxEntries files/folders.")
+                            }
+                            val out = File(root, entry.name)
+                            val canonicalRoot = root.canonicalPath + File.separator
+                            if (out.canonicalPath != root.canonicalPath && !out.canonicalPath.startsWith(canonicalRoot)) {
+                                throw IllegalStateException("Unsafe ZIP path was blocked")
+                            }
+                            if (entry.isDirectory) {
+                                if (!out.exists() && !out.mkdirs()) {
+                                    throw IllegalStateException("Could not create folder: ${entry.name}")
+                                }
+                            } else {
+                                out.parentFile?.mkdirs()
+                                FileOutputStream(out).use { output ->
+                                    val buffer = ByteArray(128 * 1024)
+                                    while (true) {
+                                        val n = zip.read(buffer)
+                                        if (n < 0) break
+                                        if (n == 0) continue
+                                        total += n
+                                        if (total > extractionLimit) {
+                                            val limitGb = String.format(Locale.US, "%.2f", extractionLimit / (1024.0 * 1024.0 * 1024.0))
+                                            throw IllegalStateException("Not enough free storage for this ZIP. Available extraction space: $limitGb GB. The app supports up to 10 GB.")
+                                        }
+                                        output.write(buffer, 0, n)
+                                    }
+                                }
+                                listed.put(entry.name)
+                            }
+                            zip.closeEntry()
+                        }
+                    }
+                } ?: throw IllegalStateException("Could not read selected ZIP")
+
+                val json = listed.toString()
+                val nameJson = JSONObject.quote(projectName)
+                runOnUiThread {
+                    projectRoot = root
+                    web.evaluateJavascript("window.projectLoaded($nameJson, $json);", null)
+                    val importedGb = String.format(Locale.US, "%.2f", total / (1024.0 * 1024.0 * 1024.0))
+                    toast("Imported $projectName — $count entries ($importedGb GB)")
+                }
+            } catch (e: Exception) {
+                root.deleteRecursively()
+                runOnUiThread {
+                    web.evaluateJavascript("window.importFailed && window.importFailed();", null)
+                    toast("ZIP import failed: ${e.message ?: "invalid archive"}")
+                }
+            }
+        }, "UnityDesk-ZIP-Import").start()
     }
 
     private fun importModel(uri: Uri) {
