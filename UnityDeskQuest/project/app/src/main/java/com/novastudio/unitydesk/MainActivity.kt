@@ -82,8 +82,8 @@ class MainActivity : Activity() {
         pendingPicker = kind
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (kind == "zip") "application/zip" else "*/*"
-            if (kind == "model") putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+            type = "*/*"
+            if (kind == "zip") putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))\n            if (kind == "model") putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
                 "model/gltf-binary", "model/gltf+json", "model/obj",
                 "application/octet-stream", "application/x-blender"
             ))
