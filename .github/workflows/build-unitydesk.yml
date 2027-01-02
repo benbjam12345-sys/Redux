@@ -53,7 +53,7 @@ jobs:
           from pathlib import Path
           import re
           html = Path("UnityDeskQuest/project/app/src/main/assets/index.html").read_text()
-          match = re.search(r"<script>([\\s\\S]*?)</script>", html)
+          match = html.split("<script>", 1)[1].split("</script>", 1)[0] if "<script>" in html and "</script>" in html else None
           if not match:
               raise SystemExit("UnityDesk HTML script block missing")
           Path("/tmp/unitydesk-inline.js").write_text(match.group(1))
